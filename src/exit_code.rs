@@ -7,3 +7,5 @@ pub(crate) const FAILURE: i32 = 1;
 pub(crate) const USAGE: i32 = 2;
 /// No video files / no pending jobs.
 pub(crate) const NOTHING_TO_DO: i32 = 3;
+/// Another ffdash run holds the tree's lock (EX_TEMPFAIL).
+pub(crate) const LOCKED: i32 = 75;

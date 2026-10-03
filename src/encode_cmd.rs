@@ -8,8 +8,10 @@ use crate::app::{JobPlan, init_logging, job_root, plan_jobs, resolve_plan};
 use crate::cli::JobArgs;
 use crate::{exit_code, output};
 use ffdash::engine::core::log::{self, JobScope};
+use ffdash::engine::core::run_lock::{self, LockError, RunLock};
 use ffdash::engine::{self, JobStatus, VideoJob};
 use serde::Serialize;
+use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -195,6 +197,64 @@ impl Tally {
     }
 }
 
+/// Lock the tree (the root dir, or a FILE's parent). If the lock file cannot
+/// be created there for permission/read-only reasons, lock `--output-dir`
+/// instead. `Err` is (exit code, `run_finished.error`).
+fn take_lock(root: &Path, plan: &JobPlan) -> Result<RunLock, (i32, String)> {
+    let dir = if root.is_file() {
+        root.parent().unwrap_or(Path::new("."))
+    } else {
+        root
+    };
+    let fallback = plan.output_dir.as_deref().map(Path::new);
+    let result = match (run_lock::acquire(dir), fallback) {
+        (Err(LockError::Io(e)), Some(out))
+            if matches!(
+                e.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            std::fs::create_dir_all(out)
+                .map_err(LockError::Io)
+                .and_then(|_| run_lock::acquire(out))
+        }
+        (result, _) => result,
+    };
+    match result {
+        Ok(lock) => {
+            if !run_lock::LOCKING_SUPPORTED {
+                eprintln!("Warning: single-instance locking is not supported on this platform");
+            }
+            Ok(lock)
+        }
+        Err(e @ LockError::Held { .. }) => {
+            eprintln!("Error: {}", e);
+            Err((exit_code::LOCKED, "locked".to_string()))
+        }
+        Err(LockError::Io(e)) => {
+            let msg = format!("cannot create lock in {}: {}", dir.display(), e);
+            eprintln!("Error: {}", msg);
+            Err((exit_code::FAILURE, msg))
+        }
+    }
+}
+
+/// Remove stale temp outputs under the root and `--output-dir` (unix only;
+/// call with the lock held). Each removal is reported on stderr.
+fn sweep(root: &Path, plan: &JobPlan) -> Vec<String> {
+    if !run_lock::LOCKING_SUPPORTED {
+        return Vec::new();
+    }
+    let extra = plan.output_dir.as_deref().map(Path::new);
+    run_lock::janitor(root, extra, run_lock::JANITOR_MIN_AGE)
+        .into_iter()
+        .map(|p| {
+            eprintln!("Removed stale temp output {}", p.display());
+            lossy(&p)
+        })
+        .collect()
+}
+
 /// Run the batch and return the process exit code.
 pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
     // Children are killed by the handler; we exit 128+sig once the encode unwinds.
@@ -220,6 +280,15 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
     }
 
     let root = job_root(args);
+    let _lock = match take_lock(&root, &plan) {
+        Ok(lock) => lock,
+        Err((code, error)) => {
+            tally.finish(&mut events, code, started, Some(error));
+            return code;
+        }
+    };
+    let janitor_removed = sweep(&root, &plan);
+
     let mut jobs = match plan_jobs(&root, &plan) {
         Ok(jobs) => jobs,
         Err(e) => {
@@ -248,7 +317,7 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
         limit,
         log_dir: log::log_dir().map(lossy),
         pid: std::process::id(),
-        janitor_removed: Vec::new(),
+        janitor_removed,
     });
     for job in jobs.iter().filter(|j| j.status == JobStatus::Skipped) {
         events.emit(Event::JobSkipped {

@@ -34,7 +34,7 @@ pub(crate) struct JobPlan {
     pub(crate) profile_name: String,
     pub(crate) profile: engine::core::Profile,
     overwrite: bool,
-    output_dir: Option<String>,
+    pub(crate) output_dir: Option<String>,
     pattern: Option<String>,
     container: Option<String>,
     skip_vp9_av1: bool,

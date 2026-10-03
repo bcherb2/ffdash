@@ -56,3 +56,7 @@ mod cli_logs;
 #[cfg(unix)]
 #[path = "integration/cli_encode.rs"]
 mod cli_encode;
+
+#[cfg(unix)]
+#[path = "integration/cli_lock.rs"]
+mod cli_lock;

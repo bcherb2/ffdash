@@ -124,7 +124,13 @@ fn encode_one_all_skipped_exits_3_and_leaves_inputs() {
     assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
     assert_eq!(std::fs::read(&avi).unwrap(), b"avi bytes");
     assert_eq!(std::fs::read(&webm).unwrap(), b"webm bytes");
-    assert_eq!(std::fs::read_dir(env.media()).unwrap().count(), 2);
+    // Nothing besides the inputs and the run lock (which is never unlinked).
+    let mut names: Vec<String> = std::fs::read_dir(env.media())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".ffdash.lock", "clip.avi", "clip.webm"]);
 }
 
 #[test]

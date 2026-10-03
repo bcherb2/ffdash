@@ -6,6 +6,7 @@ pub(crate) mod fs_safe;
 mod hw_config;
 pub mod log;
 mod profile;
+pub mod run_lock;
 mod scan;
 mod state;
 mod types;
