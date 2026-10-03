@@ -52,3 +52,7 @@ mod cli_json;
 #[cfg(unix)]
 #[path = "integration/cli_logs.rs"]
 mod cli_logs;
+
+#[cfg(unix)]
+#[path = "integration/cli_encode.rs"]
+mod cli_encode;

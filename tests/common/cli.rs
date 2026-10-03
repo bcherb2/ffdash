@@ -209,3 +209,25 @@ fn replace_uuids(s: &str) -> String {
     }
     out
 }
+
+/// True if `ffmpeg -encoders` lists `name` (false when ffmpeg is missing).
+pub fn has_encoder(name: &str) -> bool {
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .any(|t| t == name)
+        })
+        .unwrap_or(false)
+}
+
+/// vp9-good tuned to encode tiny clips fast (realtime, cpu-used 8), written
+/// to `path` as a `--profile-file` fixture.
+pub fn write_fast_vp9_profile(path: &Path) {
+    let mut value = serde_json::to_value(ffdash::engine::core::Profile::get("vp9-good")).unwrap();
+    value["codec"]["quality_mode"] = "realtime".into();
+    value["codec"]["cpu_used"] = 8.into();
+    fs::write(path, serde_json::to_string(&value).unwrap()).expect("write profile fixture");
+}

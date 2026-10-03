@@ -1,18 +1,12 @@
 use crate::cli::{Cli, Commands, JobArgs};
-use crate::output;
+use crate::{encode_cmd, exit_code, output};
 use ffdash::{config, engine, ui};
 use std::path::{Path, PathBuf};
 use std::process;
 
-mod exit_code {
-    pub const FAILURE: i32 = 1;
-    pub const PROFILE_ERROR: i32 = 2;
-    pub const NOTHING_TO_DO: i32 = 3;
-}
-
 /// Point the debug log at `--log-dir`, else the default state dir. Without
 /// either the log stays in the cwd (`Ok`); `Err` names the unusable dir.
-fn init_logging(flag: Option<&Path>) -> Result<(), String> {
+pub(crate) fn init_logging(flag: Option<&Path>) -> Result<(), String> {
     let Some(dir) = flag
         .map(Path::to_path_buf)
         .or_else(engine::core::log::default_log_dir)
@@ -36,9 +30,9 @@ fn select_profile_name(flag: Option<&str>, env: Option<&str>, config: &str) -> S
 
 /// Everything a job command needs besides the root: the resolved profile and
 /// the output policy, with flags already merged over config and profile.
-struct JobPlan {
-    profile_name: String,
-    profile: engine::core::Profile,
+pub(crate) struct JobPlan {
+    pub(crate) profile_name: String,
+    pub(crate) profile: engine::core::Profile,
     overwrite: bool,
     output_dir: Option<String>,
     pattern: Option<String>,
@@ -47,7 +41,7 @@ struct JobPlan {
 }
 
 /// Merge `args` over `cfg`; `Err` is a usage error (exit 2).
-fn resolve_plan(args: &JobArgs, cfg: &config::Config) -> Result<JobPlan, String> {
+pub(crate) fn resolve_plan(args: &JobArgs, cfg: &config::Config) -> Result<JobPlan, String> {
     let (profile_name, mut profile) = match &args.profile_file {
         Some(path) => {
             let json = std::fs::read_to_string(path)
@@ -112,19 +106,19 @@ fn require_plan(args: &JobArgs) -> JobPlan {
         Ok(plan) => plan,
         Err(e) => {
             eprintln!("Error: {}", e);
-            process::exit(exit_code::PROFILE_ERROR);
+            process::exit(exit_code::USAGE);
         }
     }
 }
 
-fn job_root(args: &JobArgs) -> PathBuf {
+pub(crate) fn job_root(args: &JobArgs) -> PathBuf {
     args.directory
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
 /// Scan `root` and build the job queue under `plan`.
-fn plan_jobs(root: &Path, plan: &JobPlan) -> anyhow::Result<Vec<engine::VideoJob>> {
+pub(crate) fn plan_jobs(root: &Path, plan: &JobPlan) -> anyhow::Result<Vec<engine::VideoJob>> {
     let files = engine::scan(root)?;
     Ok(engine::build_job_queue(
         files,
@@ -141,12 +135,15 @@ fn plan_jobs(root: &Path, plan: &JobPlan) -> anyhow::Result<Vec<engine::VideoJob
 pub fn run(cli: Cli) {
     // Handle subcommands first
     if let Some(command) = cli.command {
-        if let Err(e) = init_logging(cli.log_dir.as_deref()) {
-            if matches!(command, Commands::EncodeOne { .. }) {
-                eprintln!("Error: {}", e);
-                process::exit(exit_code::FAILURE);
+        let log_dir = cli.log_dir.as_deref();
+        // The encoders initialise the log themselves and fail on a bad dir.
+        if !matches!(
+            command,
+            Commands::Encode { .. } | Commands::EncodeOne { .. }
+        ) {
+            if let Err(e) = init_logging(log_dir) {
+                eprintln!("Warning: {}; logging to ./ffdash.log", e);
             }
-            eprintln!("Warning: {}; logging to ./ffdash.log", e);
         }
         match command {
             Commands::CheckFfmpeg => handle_check_ffmpeg(),
@@ -154,7 +151,8 @@ pub fn run(cli: Cli) {
             Commands::Probe { file } => handle_probe(file),
             Commands::Scan { job } => handle_scan(&job),
             Commands::DryRun { job } => handle_dry_run(&job),
-            Commands::EncodeOne { job } => handle_encode_one(&job),
+            Commands::EncodeOne { job } => process::exit(encode_cmd::run(&job, Some(1), log_dir)),
+            Commands::Encode { job, limit } => process::exit(encode_cmd::run(&job, limit, log_dir)),
             Commands::InitConfig => handle_init_config(),
             #[cfg(feature = "dev-tools")]
             Commands::SmokeTest {
@@ -607,64 +605,6 @@ fn handle_dry_run(args: &JobArgs) {
     }
 }
 
-fn handle_encode_one(args: &JobArgs) {
-    // Children are killed by the handler; we exit 128+sig once the encode unwinds.
-    if let Err(e) = engine::signals::install(|_| {}) {
-        eprintln!("Warning: could not install signal handler: {}", e);
-    }
-
-    let plan = require_plan(args);
-    let dir = job_root(args);
-
-    match plan_jobs(&dir, &plan) {
-        Ok(mut jobs) => {
-            if jobs.is_empty() {
-                eprintln!("No video files found in {}", dir.display());
-                process::exit(exit_code::NOTHING_TO_DO);
-            }
-
-            let Some(idx) = first_pending(&jobs) else {
-                eprintln!(
-                    "No pending jobs in {} ({} file(s) found, all skipped)",
-                    dir.display(),
-                    jobs.len()
-                );
-                process::exit(exit_code::NOTHING_TO_DO);
-            };
-            let job = &mut jobs[idx];
-            let result = engine::encode_job_with_callback_and_profile(
-                job,
-                false,
-                None,
-                Some(&plan.profile),
-                Some(engine::signals::registry().clone()),
-                |_, _| {},
-            );
-            if let Some(sig) = engine::signals::received() {
-                eprintln!("Interrupted by signal {}", sig);
-                process::exit(engine::signals::exit_code(sig));
-            }
-            match result {
-                Ok(_) => println!("Encoded: {}", job.output_path.display()),
-                Err(e) => {
-                    eprintln!("Encoding failed for {}: {:#}", job.input_path.display(), e);
-                    process::exit(exit_code::FAILURE);
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("Error scanning directory: {:#}", e);
-            process::exit(exit_code::FAILURE);
-        }
-    }
-}
-
-/// Index of the job `encode-one` should run: the first one still Pending.
-fn first_pending(jobs: &[engine::VideoJob]) -> Option<usize> {
-    jobs.iter()
-        .position(|j| j.status == engine::JobStatus::Pending)
-}
-
 fn handle_init_config() {
     match config::Config::load() {
         Ok(cfg) => {
@@ -695,18 +635,6 @@ fn handle_init_config() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::{JobStatus, VideoJob};
-    use std::path::PathBuf;
-
-    fn job(name: &str, status: JobStatus) -> VideoJob {
-        let mut job = VideoJob::new(
-            PathBuf::from(format!("/in/{name}.mp4")),
-            PathBuf::from(format!("/out/{name}.webm")),
-            "vp9-good".to_string(),
-        );
-        job.status = status;
-        job
-    }
 
     #[test]
     fn select_profile_name_precedence() {
@@ -725,16 +653,6 @@ mod tests {
                 "{flag:?} {env:?}"
             );
         }
-    }
-
-    #[test]
-    fn first_pending_skips_leading_and_trailing_skipped_jobs() {
-        let jobs = vec![
-            job("a", JobStatus::Skipped),
-            job("b", JobStatus::Pending),
-            job("c", JobStatus::Skipped),
-        ];
-        assert_eq!(first_pending(&jobs), Some(1));
     }
 
     #[test]
@@ -758,11 +676,5 @@ mod tests {
             "-y -hwaccel vaapi -hwaccel_output_format vaapi -i /samples/in.mp4 -c:v vp9_vaapi"
         ));
         assert!(!joined.contains("lavfi"));
-    }
-
-    #[test]
-    fn first_pending_none_when_all_skipped() {
-        let jobs = vec![job("a", JobStatus::Skipped), job("b", JobStatus::Skipped)];
-        assert_eq!(first_pending(&jobs), None);
     }
 }

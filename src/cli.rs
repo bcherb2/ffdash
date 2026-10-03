@@ -67,10 +67,20 @@ pub enum Commands {
         job: JobArgs,
     },
 
-    /// Encode only the first pending job
+    /// Encode only the first pending job (same as `encode --limit 1`)
     EncodeOne {
         #[command(flatten)]
         job: JobArgs,
+    },
+
+    /// Encode every pending job, one at a time (headless batch)
+    Encode {
+        #[command(flatten)]
+        job: JobArgs,
+
+        /// Stop after starting N jobs
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
     },
 
     /// Show config status and location, or create default config if missing
