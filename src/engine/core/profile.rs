@@ -930,8 +930,7 @@ impl Profile {
         use std::fs;
 
         fs::create_dir_all(profiles_dir)?;
-        let filename = format!("{}.json", self.name.to_lowercase().replace(' ', "_"));
-        let path = profiles_dir.join(filename);
+        let path = profiles_dir.join(slug_filename(&self.name));
 
         let json = serde_json::to_string_pretty(self)?;
         super::fs_safe::write_atomic(&path, json.as_bytes())?;
@@ -942,19 +941,35 @@ impl Profile {
     /// Resolve a profile name strictly: saved profile on disk, then built-in
     /// display name, then internal short name. Unknown names are an error.
     pub fn resolve(name: &str) -> Result<Self, ProfileError> {
+        Self::resolve_with_source(name).map(|(p, ..)| p)
+    }
+
+    /// [`Profile::resolve`], also reporting where the profile came from and,
+    /// for a saved profile, its file.
+    pub fn resolve_with_source(
+        name: &str,
+    ) -> Result<(Self, ProfileSource, Option<std::path::PathBuf>), ProfileError> {
         let dir = Self::profiles_dir().map_err(ProfileError::ProfilesDir)?;
-        Self::resolve_in(&dir, name)
+        Self::resolve_in_with_source(&dir, name)
     }
 
     /// [`Profile::resolve`] against an explicit profiles directory.
+    pub fn resolve_in(profiles_dir: &Path, name: &str) -> Result<Self, ProfileError> {
+        Self::resolve_in_with_source(profiles_dir, name).map(|(p, ..)| p)
+    }
+
+    /// [`Profile::resolve_with_source`] against an explicit profiles directory.
     ///
     /// Only a genuinely absent file falls through to the built-ins; an entry
     /// that exists but cannot be loaded (bad JSON, permissions, dangling
     /// symlink) is `Unreadable`.
-    pub fn resolve_in(profiles_dir: &Path, name: &str) -> Result<Self, ProfileError> {
+    pub fn resolve_in_with_source(
+        profiles_dir: &Path,
+        name: &str,
+    ) -> Result<(Self, ProfileSource, Option<std::path::PathBuf>), ProfileError> {
         let path = Self::saved_path(profiles_dir, name);
         match Self::load(profiles_dir, name) {
-            Ok(profile) => return Ok(profile),
+            Ok(profile) => return Ok((profile, ProfileSource::Saved, Some(path))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if std::fs::symlink_metadata(&path).is_ok() {
                     return Err(ProfileError::Unreadable {
@@ -974,10 +989,10 @@ impl Profile {
         }
 
         if let Some(profile) = Self::get_builtin(name) {
-            return Ok(profile);
+            return Ok((profile, ProfileSource::Builtin, None));
         }
         if Self::internal_names().iter().any(|n| n == name) {
-            return Ok(Self::get(name));
+            return Ok((Self::get(name), ProfileSource::Internal, None));
         }
 
         let mut valid = Self::builtin_names();
@@ -989,8 +1004,31 @@ impl Profile {
         })
     }
 
+    /// Every `*.json` in `profiles_dir`, sorted by file name, with parse
+    /// errors kept (unlike [`Profile::list_saved`]). A missing dir is empty.
+    pub fn scan_saved(profiles_dir: &Path) -> io::Result<Vec<SavedEntry>> {
+        let entries = match std::fs::read_dir(profiles_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        let mut saved = Vec::new();
+        for entry in entries {
+            let file = entry?.path();
+            if file.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let profile = std::fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|json| serde_json::from_str::<Profile>(&json).map_err(|e| e.to_string()));
+            saved.push(SavedEntry { file, profile });
+        }
+        saved.sort_by(|a, b| a.file.file_name().cmp(&b.file.file_name()));
+        Ok(saved)
+    }
+
     fn saved_path(profiles_dir: &Path, name: &str) -> std::path::PathBuf {
-        profiles_dir.join(format!("{}.json", name.to_lowercase().replace(' ', "_")))
+        profiles_dir.join(slug_filename(name))
     }
 
     /// Load profile from JSON file
@@ -1050,13 +1088,40 @@ impl Profile {
     pub fn delete(profiles_dir: &Path, name: &str) -> io::Result<()> {
         use std::fs;
 
-        let filename = format!("{}.json", name.to_lowercase().replace(' ', "_"));
-        let path = profiles_dir.join(filename);
-
-        fs::remove_file(path)?;
+        fs::remove_file(profiles_dir.join(slug_filename(name)))?;
 
         Ok(())
     }
+}
+
+/// File name a saved profile called `name` is stored under.
+pub fn slug_filename(name: &str) -> String {
+    format!("{}.json", name.to_lowercase().replace(' ', "_"))
+}
+
+/// Where [`Profile::resolve_with_source`] found a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileSource {
+    Saved,
+    Builtin,
+    Internal,
+}
+
+impl ProfileSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProfileSource::Saved => "saved",
+            ProfileSource::Builtin => "builtin",
+            ProfileSource::Internal => "internal",
+        }
+    }
+}
+
+/// One file found by [`Profile::scan_saved`].
+#[derive(Debug)]
+pub struct SavedEntry {
+    pub file: std::path::PathBuf,
+    pub profile: Result<Profile, String>,
 }
 
 /// Derive output path from input path and profile
@@ -1121,6 +1186,66 @@ pub fn derive_output_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slug_filename_lowercases_and_underscores_spaces() {
+        assert_eq!(slug_filename("1080p Shrinker"), "1080p_shrinker.json");
+        assert_eq!(slug_filename("Foo Bar"), slug_filename("foo_bar"));
+        assert_eq!(slug_filename("vp9-good"), "vp9-good.json");
+    }
+
+    #[test]
+    fn scan_saved_keeps_corrupt_files_and_skips_non_json() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert!(
+            Profile::scan_saved(&dir.path().join("missing"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(Profile::scan_saved(dir.path()).unwrap().is_empty());
+
+        let good = Profile {
+            name: "Good One".to_string(),
+            ..Profile::get("vp9-good")
+        };
+        good.save(dir.path()).unwrap();
+        std::fs::write(dir.path().join("broken.json"), b"{ nope").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"ignore me").unwrap();
+
+        let saved = Profile::scan_saved(dir.path()).unwrap();
+        let names: Vec<_> = saved
+            .iter()
+            .map(|e| e.file.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["broken.json", "good_one.json"]);
+        assert!(saved[0].profile.is_err());
+        assert_eq!(saved[1].profile.as_ref().unwrap().name, "Good One");
+    }
+
+    #[test]
+    fn resolve_with_source_reports_each_source() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mine = Profile {
+            name: "Mine".to_string(),
+            ..Profile::get("vp9-good")
+        };
+        mine.save(dir.path()).unwrap();
+
+        let (p, src, file) = Profile::resolve_in_with_source(dir.path(), "Mine").unwrap();
+        assert_eq!((p.name.as_str(), src), ("Mine", ProfileSource::Saved));
+        assert_eq!(file, Some(dir.path().join("mine.json")));
+
+        let (_, src, file) = Profile::resolve_in_with_source(dir.path(), "1080p Shrinker").unwrap();
+        assert_eq!((src, file), (ProfileSource::Builtin, None));
+
+        let (_, src, _) = Profile::resolve_in_with_source(dir.path(), "vp9-good").unwrap();
+        assert_eq!(src, ProfileSource::Internal);
+
+        assert!(matches!(
+            Profile::resolve_in_with_source(dir.path(), "nope"),
+            Err(ProfileError::Unknown { .. })
+        ));
+    }
 
     #[test]
     fn test_sync_legacy_fields_av1_hardware() {

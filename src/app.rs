@@ -1,5 +1,5 @@
 use crate::cli::{Cli, Commands, JobArgs};
-use crate::{encode_cmd, exit_code, hooks, output};
+use crate::{encode_cmd, exit_code, hooks, output, profiles_cmd};
 use ffdash::{config, engine, ui};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -172,6 +172,7 @@ pub fn run(cli: Cli) {
                 },
             )),
             Commands::InitConfig { json } => handle_init_config(json),
+            Commands::Profiles { cmd } => process::exit(profiles_cmd::run(cmd)),
             #[cfg(feature = "dev-tools")]
             Commands::SmokeTest {
                 profiles,

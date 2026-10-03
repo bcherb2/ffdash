@@ -68,3 +68,7 @@ mod cli_hooks;
 #[cfg(unix)]
 #[path = "integration/cli_probe.rs"]
 mod cli_probe;
+
+#[cfg(unix)]
+#[path = "integration/cli_profiles.rs"]
+mod cli_profiles;

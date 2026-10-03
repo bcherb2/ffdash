@@ -1,0 +1,107 @@
+---
+source: tests/integration/cli_profiles.rs
+expression: "lines[0]"
+---
+{
+  "profiles": [
+    {
+      "error": null,
+      "file": null,
+      "name": "1080p Shrinker",
+      "shadows": null,
+      "source": "builtin"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "Daily Driver",
+      "shadows": null,
+      "source": "builtin"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "Efficient 4K",
+      "shadows": null,
+      "source": "builtin"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "1080p Film",
+      "shadows": null,
+      "source": "builtin"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "4K Film",
+      "shadows": null,
+      "source": "builtin"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "av1-svt",
+      "shadows": null,
+      "source": "internal"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "av1-qsv",
+      "shadows": null,
+      "source": "internal"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "av1-nvenc",
+      "shadows": null,
+      "source": "internal"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "av1-vaapi",
+      "shadows": null,
+      "source": "internal"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "vp9-good",
+      "shadows": null,
+      "source": "internal"
+    },
+    {
+      "error": null,
+      "file": null,
+      "name": "vp9-best",
+      "shadows": null,
+      "source": "internal"
+    },
+    {
+      "error": null,
+      "file": "<root>/home/.config/ffdash/profiles/1080p_shrinker.json",
+      "name": "1080p shrinker",
+      "shadows": "builtin",
+      "source": "saved"
+    },
+    {
+      "error": "<parse error>",
+      "file": "<root>/home/.config/ffdash/profiles/broken.json",
+      "name": null,
+      "shadows": null,
+      "source": "saved"
+    },
+    {
+      "error": null,
+      "file": "<root>/home/.config/ffdash/profiles/nightly.json",
+      "name": "Nightly",
+      "shadows": null,
+      "source": "saved"
+    }
+  ],
+  "schema": 1
+}

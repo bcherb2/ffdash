@@ -90,6 +90,12 @@ pub enum Commands {
         hooks: HookArgs,
     },
 
+    /// List, inspect and export encoding profiles
+    Profiles {
+        #[command(subcommand)]
+        cmd: ProfilesCmd,
+    },
+
     /// Show config status and location, or create default config if missing
     InitConfig {
         /// One JSON object: {path, created, config}
@@ -187,6 +193,40 @@ pub struct JobArgs {
     /// Machine-readable output: one JSON object per line on stdout
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Subcommand, Clone, Debug)]
+pub enum ProfilesCmd {
+    /// List builtin, internal and saved profiles (corrupt files included)
+    List {
+        /// One JSON object: {profiles: [...]}
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Show the profile a name resolves to
+    Show {
+        /// Profile name (saved, builtin display name or internal name)
+        name: String,
+
+        /// One JSON object: {name, source, file, profile}
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Write a profile as JSON (the saved-profile format) to stdout or a file
+    Export {
+        /// Profile name (saved, builtin display name or internal name)
+        name: String,
+
+        /// Write to FILE instead of stdout
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+
+        /// Replace FILE if it exists
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// A hook command: an argv split with shell-like quoting (never run by a shell).

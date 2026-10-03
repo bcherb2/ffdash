@@ -25,9 +25,12 @@ pub use ffmpeg_info::{
     parse_ffprobe_input_info, paths_are_same_file, probe_duration, probe_input_info,
     vmaf_filter_available,
 };
+pub use fs_safe::write_atomic;
 pub use hw_config::HwEncodingConfig;
 pub use log::write_debug_log;
-pub use profile::{Profile, derive_output_path};
+pub use profile::{
+    Profile, ProfileError, ProfileSource, SavedEntry, derive_output_path, slug_filename,
+};
 pub use scan::{
     ALREADY_ENCODED_PREFIX, SKIP_SAME_AS_INPUT_MSG, build_job_from_path, build_job_queue,
     is_video_file, scan, scan_streaming, skip_reason,
