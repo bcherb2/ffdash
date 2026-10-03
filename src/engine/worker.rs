@@ -96,13 +96,11 @@ impl WorkerPool {
         let active = self.active_workers.clone();
         let pid_registry = self.running_pids.clone();
 
-        thread::spawn(move || {
-            // Increment active worker count
-            {
-                let mut count = active.lock().unwrap();
-                *count += 1;
-            }
+        // Reserve the worker slot synchronously so back-to-back dispatches see
+        // it in can_spawn() before the thread has started.
+        *self.active_workers.lock().unwrap() += 1;
 
+        let spawned = thread::Builder::new().spawn(move || {
             // Send job started message
             let _ = tx.send(WorkerMessage::JobStarted { job_id: job.id });
 
@@ -159,6 +157,11 @@ impl WorkerPool {
             // Send idle message
             let _ = tx.send(WorkerMessage::WorkerIdle { worker_id });
         });
+
+        if let Err(e) = spawned {
+            *self.active_workers.lock().unwrap() -= 1;
+            return Err(e.into());
+        }
 
         Ok(())
     }

@@ -8,16 +8,16 @@ pub(super) fn handle_worker_message(
 
     match msg {
         WorkerMessage::JobStarted { job_id } => {
-            // Update job status to Running and set start time
+            // Update job status to Running; keep the dispatch reservation's start time
             if let Some(job) = state.dashboard.jobs.iter_mut().find(|j| j.id == job_id) {
                 job.status = JobStatus::Running;
-                job.started_at = Some(std::time::Instant::now());
+                job.started_at.get_or_insert_with(std::time::Instant::now);
             }
             // Sync to enc_state
             if let Some(ref mut enc_state) = state.enc_state {
                 if let Some(job) = enc_state.jobs.iter_mut().find(|j| j.id == job_id) {
                     job.status = JobStatus::Running;
-                    job.started_at = Some(std::time::Instant::now());
+                    job.started_at.get_or_insert_with(std::time::Instant::now);
                 }
             }
         }
@@ -218,6 +218,13 @@ pub(super) fn spawn_next_job(state: &mut AppState) {
 
             // Spawn worker with the encodable job
             if let Some(idx) = encodable_job_idx {
+                // Reserve the job synchronously in both copies so the next
+                // dispatch (before JobStarted arrives) cannot pick it again.
+                let started_at = Some(std::time::Instant::now());
+                for job in [&mut enc_state.jobs[idx], &mut state.dashboard.jobs[idx]] {
+                    job.status = JobStatus::Running;
+                    job.started_at = started_at;
+                }
                 let job = enc_state.jobs[idx].clone();
 
                 // Build hardware encoding config if enabled AND available
@@ -267,12 +274,16 @@ pub(super) fn spawn_next_job(state: &mut AppState) {
                     })
                 });
 
-                // Spawn worker for this job
+                // Spawn worker for this job; undo the reservation if it failed
                 if pool
                     .spawn_worker_with_profile(idx, job, hw_config, profile)
-                    .is_ok()
+                    .is_err()
                 {
-                    // Job will be marked as Running when JobStarted message arrives
+                    let enc_job = state.enc_state.as_mut().map(|es| &mut es.jobs[idx]);
+                    for job in enc_job.into_iter().chain([&mut state.dashboard.jobs[idx]]) {
+                        job.status = JobStatus::Pending;
+                        job.started_at = None;
+                    }
                 }
             }
         }
@@ -471,4 +482,91 @@ fn print_completion<B: ratatui::backend::Backend>(
     })?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::worker::{WorkerMessage, WorkerPool};
+    use crate::engine::{EncState, JobStatus, Profile, VideoJob};
+
+    /// Jobs whose input does not exist: the worker fails fast whether or not
+    /// ffmpeg is installed, so dispatch can be exercised without encoding.
+    fn state_with_missing_input_jobs(dir: &std::path::Path, n: usize, workers: usize) -> AppState {
+        let jobs: Vec<VideoJob> = (0..n)
+            .map(|i| {
+                VideoJob::new(
+                    dir.join(format!("missing{i}.mp4")),
+                    dir.join(format!("missing{i}.webm")),
+                    "vp9-good".to_string(),
+                )
+            })
+            .collect();
+        let mut state = AppState::default();
+        state.dashboard.jobs = jobs.clone();
+        state.enc_state = Some(EncState::new_with_profile(
+            jobs,
+            "vp9-good".to_string(),
+            dir.to_path_buf(),
+            Some(Profile::get("vp9-good")),
+        ));
+        state.worker_pool = Some(Rc::new(WorkerPool::new(workers)));
+        state
+    }
+
+    fn ids_with_status(jobs: &[VideoJob], status: JobStatus) -> Vec<uuid::Uuid> {
+        let mut ids: Vec<_> = jobs
+            .iter()
+            .filter(|j| j.status == status)
+            .map(|j| j.id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn spawn_next_job_reserves_distinct_jobs_synchronously() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut state = state_with_missing_input_jobs(dir.path(), 3, 2);
+
+        spawn_next_job(&mut state);
+        spawn_next_job(&mut state);
+        spawn_next_job(&mut state); // pool full: must not dispatch a third
+
+        let enc_jobs = &state.enc_state.as_ref().unwrap().jobs;
+        let reserved = ids_with_status(enc_jobs, JobStatus::Running);
+        assert_eq!(
+            reserved.len(),
+            2,
+            "two distinct jobs reserved before any message"
+        );
+        assert_eq!(ids_with_status(enc_jobs, JobStatus::Pending).len(), 1);
+        assert_eq!(
+            ids_with_status(&state.dashboard.jobs, JobStatus::Running),
+            reserved
+        );
+        for (enc, dash) in enc_jobs.iter().zip(&state.dashboard.jobs) {
+            assert_eq!(enc.started_at, dash.started_at);
+            assert_eq!(enc.started_at.is_some(), enc.status == JobStatus::Running);
+        }
+        let pool = state.worker_pool.clone().unwrap();
+        assert_eq!(pool.active_count(), 2);
+
+        let mut started = Vec::new();
+        let mut idle = 0;
+        while idle < 2 {
+            match pool
+                .receiver()
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .expect("worker message")
+            {
+                WorkerMessage::JobStarted { job_id } => started.push(job_id),
+                WorkerMessage::WorkerIdle { .. } => idle += 1,
+                _ => {}
+            }
+        }
+        started.sort();
+        assert_eq!(started, reserved);
+        assert_eq!(pool.active_count(), 0);
+    }
 }
