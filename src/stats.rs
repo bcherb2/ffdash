@@ -147,7 +147,7 @@ impl LifetimeStats {
 
         let contents = serde_json::to_string_pretty(self).context("Failed to serialize stats")?;
 
-        fs::write(&stats_path, contents)
+        crate::engine::core::fs_safe::write_atomic(&stats_path, contents.as_bytes())
             .with_context(|| format!("Failed to write stats file: {}", stats_path.display()))?;
 
         Ok(())

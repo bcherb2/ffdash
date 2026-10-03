@@ -934,7 +934,7 @@ impl Profile {
         let path = profiles_dir.join(filename);
 
         let json = serde_json::to_string_pretty(self)?;
-        fs::write(path, json)?;
+        super::fs_safe::write_atomic(&path, json.as_bytes())?;
 
         Ok(())
     }

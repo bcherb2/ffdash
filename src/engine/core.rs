@@ -2,6 +2,7 @@ mod av1_config;
 mod builtin_profiles;
 mod ffmpeg_cmd;
 mod ffmpeg_info;
+pub(crate) mod fs_safe;
 mod hw_config;
 mod log;
 mod profile;

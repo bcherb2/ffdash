@@ -176,7 +176,7 @@ impl Config {
 
         let contents = toml::to_string_pretty(self).context("Failed to serialize config")?;
 
-        fs::write(&config_path, contents)
+        crate::engine::core::fs_safe::write_atomic(&config_path, contents.as_bytes())
             .with_context(|| format!("Failed to write config file: {}", config_path.display()))?;
 
         Ok(())

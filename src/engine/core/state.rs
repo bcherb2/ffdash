@@ -2,7 +2,7 @@ use super::types::{JobStatus, VideoJob};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 use std::path::Path;
 
 /// Persistent state stored in .enc_state file
@@ -41,9 +41,7 @@ impl EncState {
         let state_path = root.join(".enc_state");
         let json = serde_json::to_string_pretty(&self).context("Failed to serialize state")?;
 
-        let mut file = File::create(&state_path).context("Failed to create .enc_state file")?;
-
-        file.write_all(json.as_bytes())
+        super::fs_safe::write_atomic(&state_path, json.as_bytes())
             .context("Failed to write .enc_state file")?;
 
         Ok(())
@@ -82,11 +80,13 @@ impl EncState {
     /// Save simple completion status to .enc_queue dotfile
     /// Format: lines starting with # are completed, others are pending
     pub fn save_queue_status(&self, root: &Path) -> Result<()> {
+        use std::fmt::Write as _;
+
         let queue_path = root.join(".enc_queue");
-        let mut file = File::create(&queue_path).context("Failed to create .enc_queue file")?;
+        let mut contents = String::new();
 
         writeln!(
-            file,
+            contents,
             "# VP9 Encoding Queue - Lines with # prefix are completed"
         )?;
 
@@ -99,16 +99,19 @@ impl EncState {
 
             match job.status {
                 JobStatus::Done => {
-                    writeln!(file, "# {}", filename)?;
+                    writeln!(contents, "# {}", filename)?;
                 }
                 JobStatus::Skipped => {
-                    writeln!(file, "# {} (skipped - output exists)", filename)?;
+                    writeln!(contents, "# {} (skipped - output exists)", filename)?;
                 }
                 _ => {
-                    writeln!(file, "{}", filename)?;
+                    writeln!(contents, "{}", filename)?;
                 }
             }
         }
+
+        super::fs_safe::write_atomic(&queue_path, contents.as_bytes())
+            .context("Failed to write .enc_queue file")?;
 
         Ok(())
     }
@@ -154,5 +157,75 @@ impl EncState {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn job(name: &str, status: JobStatus) -> VideoJob {
+        let mut job = VideoJob::new(
+            PathBuf::from(format!("/media/{name}")),
+            PathBuf::from(format!("/media/{name}.webm")),
+            "vp9-good".to_string(),
+        );
+        job.status = status;
+        job
+    }
+
+    #[test]
+    fn enc_state_save_load_round_trip() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let jobs = vec![
+            job("a.mp4", JobStatus::Done),
+            job("b.mp4", JobStatus::Pending),
+            job("c.mp4", JobStatus::Skipped),
+        ];
+        let state = EncState::new(jobs.clone(), "vp9-good".to_string(), dir.path().into());
+
+        state.save(dir.path()).unwrap();
+        state.save(dir.path()).unwrap();
+        let loaded = EncState::load(dir.path()).unwrap();
+
+        assert_eq!(loaded.selected_profile, "vp9-good");
+        assert_eq!(loaded.jobs.len(), 3);
+        for (got, want) in loaded.jobs.iter().zip(&jobs) {
+            assert_eq!(got.id, want.id);
+            assert_eq!(got.input_path, want.input_path);
+            assert_eq!(got.status, want.status);
+        }
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, [".enc_state"]);
+    }
+
+    #[test]
+    fn queue_status_format_is_unchanged() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let state = EncState::new(
+            vec![
+                job("a.mp4", JobStatus::Done),
+                job("b.mp4", JobStatus::Skipped),
+                job("c.mp4", JobStatus::Pending),
+                job("d.mp4", JobStatus::Failed),
+            ],
+            "vp9-good".to_string(),
+            dir.path().into(),
+        );
+
+        state.save_queue_status(dir.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".enc_queue")).unwrap(),
+            "# VP9 Encoding Queue - Lines with # prefix are completed\n\
+             # a.mp4\n\
+             # b.mp4 (skipped - output exists)\n\
+             c.mp4\n\
+             d.mp4\n"
+        );
     }
 }
