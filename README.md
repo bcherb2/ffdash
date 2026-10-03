@@ -233,7 +233,7 @@ Everything below is for running ffdash from cron, scripts or agents. The TUI is 
 | Flag | Effect |
 |------|--------|
 | `--profile NAME` | Profile to use (beats `FFDASH_PROFILE`, which beats `defaults.profile`) |
-| `--profile-file FILE` | Load the profile from a JSON file (e.g. from `ffdash profiles export`) |
+| `--profile-file FILE` | Load the profile from a JSON file (e.g. from `ffdash profiles export`); can't be combined with `--profile`, and `FFDASH_PROFILE`/`defaults.profile` are ignored |
 | `--output-dir DIR` | Write outputs to `DIR` instead of next to each input |
 | `--filename-pattern PAT` | Output name template (`{basename}`, `{filename}`, `{profile}`, `{ext}`); default `defaults.filename_pattern` |
 | `--container webm\|mp4\|mkv\|avi` | Override the profile's container |
@@ -242,6 +242,8 @@ Everything below is for running ffdash from cron, scripts or agents. The TUI is 
 | `--overwrite` | Re-encode files whose output already exists |
 | `--json` | Machine-readable output (see [JSON output](#json-output)) |
 
+`--log-dir DIR` works on every subcommand (see **Logs** below).
+
 ### Headless batches: `encode`
 
 ```bash
@@ -249,19 +251,68 @@ ffdash encode /media/incoming --profile "1080p Shrinker" --json > run.ndjson
 ffdash encode /media/incoming --limit 5          # start at most 5 jobs
 ```
 
-`encode` runs every pending job of the tree **sequentially** and continues past failures. There is no `--workers` flag. A cron entry that also accepts "nothing to do":
+`encode` runs every pending job of the tree **sequentially** and continues past failures. There is no `--workers` flag. `--limit` and the hook flags exist only on `encode`; `encode-one` is `encode --limit 1` without hooks. A cron entry that also accepts "nothing to do":
 
 ```cron
 0 2 * * * ffdash encode /media/incoming --json --log-dir /var/log/ffdash >> /var/log/ffdash/run.ndjson || [ $? -eq 3 ]
 ```
 
-- **Lock:** a run takes an exclusive lock on `<DIR>/.ffdash.lock` (for a single FILE, its directory). A second `encode`/`encode-one` on the same tree exits `75` immediately. The lock file is left in place; it is released when the process exits. The TUI does not take this lock, so don't point the TUI and a batch at the same tree at the same time. Locks on NFS/SMB are not reliable. Windows has no lock.
-- **Janitor:** with the lock held, `.ffdash_tmp_*` files older than 1 hour (left by a crash) are deleted from the tree and from `--output-dir`, and listed in `run_started.janitor_removed`.
+- **Lock:** a run takes an exclusive lock on `<DIR>/.ffdash.lock` (for a single FILE, its directory). A second `encode`/`encode-one` on the same tree exits `75` immediately. If the lock file can't be created there (permission denied, read-only filesystem), it goes in `--output-dir` instead. The lock file is left in place; it is released when the process exits. The TUI does not take this lock, so don't point the TUI and a batch at the same tree at the same time. Locks on NFS/SMB are not reliable. Windows has no lock.
+- **Janitor:** with the lock held, `.ffdash_tmp_*` files older than 1 hour (left by a crash) are deleted from the tree and from the top level of `--output-dir`, and listed in `run_started.janitor_removed` (Linux/macOS only).
 - **Logs:** subcommands log to `--log-dir DIR`, default `$XDG_STATE_HOME/ffdash/logs` (Linux: `~/.local/state/ffdash/logs`). `ffdash.log` there is the main log; lines written during a job are tagged `[job <first 8 hex of the id>]`. Each job also gets `jobs/<job_id>.log` with its FFmpeg command and full FFmpeg stderr. The TUI keeps logging to `./ffdash.log`. There is no rotation.
 - **Hooks:** `--on-job-done CMD` runs after each job; `--on-queue-drained CMD` runs when the run ends with exit 0, 1 or 3 (not on a signal or lock exit). `CMD` is split like a shell would (quotes work) but is **not** run through a shell. The hook gets the event's JSON line on stdin plus `FFDASH_EVENT` and `FFDASH_SCHEMA=1` in its environment; its output goes to the main log. A hook is killed after `--hook-timeout SECS` (default 60). Hooks run one at a time and never change ffdash's exit code.
 
 ```bash
 ffdash encode /media/incoming --on-queue-drained "/usr/local/bin/notify --channel encodes"
+ffdash encode /media/incoming --on-job-done /usr/local/bin/ffdash-job-done
+```
+
+```sh
+#!/bin/sh
+# /usr/local/bin/ffdash-job-done: stdin is the job_finished line
+jq -r '"\(.outcome) \(.input) (\(.elapsed_s | floor)s)"' | logger -t ffdash
+```
+
+### Recipes
+
+Copy-paste starting points for scripts and agents (the `jq` ones need [jq](https://jqlang.org)):
+
+```bash
+# Pre-flight: doctor exits 1 if this host can't run the profile into /media/out
+if ! ffdash doctor /media/out --profile "1080p Shrinker" --json > doctor.json; then
+  jq -r '.checks[] | select(.status == "fail") | "\(.name): \(.message)"' doctor.json; exit 1
+fi
+
+# How many files would be encoded?
+ffdash scan /media/incoming --json | jq -s 'map(select(.status == "pending")) | length'
+
+# Run the planned FFmpeg command(s) for one file yourself
+ffdash dry-run /media/incoming/movie.mkv --json | jq -r '.commands[] | @sh' | sh -e
+
+# Try a tweaked profile without saving it
+ffdash profiles export "1080p Shrinker" -o tweak.json   # edit tweak.json, then:
+ffdash dry-run /media/incoming --profile-file tweak.json
+
+# After a run: outcome, then the failed inputs and their job logs
+tail -1 run.ndjson | jq '{exit_code, done, failed, skipped}'
+jq -r 'select(.event == "job_finished" and .outcome == "failed") | "\(.input)\t\(.log)"' run.ndjson
+
+# Live progress while encoding
+ffdash encode /media/incoming --json \
+  | jq --unbuffered -r 'select(.event == "job_progress") | "\(.job_id[:8]) \(.status) \(.pct | floor)%"'
+```
+
+A wrapper that treats "nothing to do" and "previous run still going" as success:
+
+```sh
+#!/bin/sh
+ffdash encode /media/incoming --json --log-dir /var/log/ffdash >> /var/log/ffdash/run.ndjson
+rc=$?
+case $rc in
+  0|3|75) exit 0 ;;                                  # done, nothing to do, or locked
+  1) echo "ffdash: some jobs failed" >&2; exit 1 ;;  # see job_finished lines / job logs
+  *) exit $rc ;;                                     # 2 usage, 128+N signal
+esac
 ```
 
 ### Profiles from the command line
@@ -363,7 +414,7 @@ If a queue is already built, you need to rescan (`R`) to apply new settings. Thi
 
 **How do I verify hardware encoding is active?**
 - Help screen shows what hardware acceleration is available
-- Logs are written to directory where `ffdash` is launched 
+- The TUI writes `ffdash.log` to the directory where `ffdash` is launched (subcommands use `--log-dir`, see [CONFIG.md](CONFIG.md#logs))
 - Use tools like `nvidia-smi` or `intel_gpu_top` to verify utilization
 - It should be *very* obvious - CPU encoding will take HOURS for most films
 
