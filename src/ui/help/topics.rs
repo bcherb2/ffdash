@@ -861,15 +861,11 @@ impl HelpModal {
             ]),
             Line::from(vec![
                 Span::styled("  S      ", Style::default().fg(Color::Yellow)),
-                Span::raw("- Start encoding selected job"),
+                Span::raw("- Start queued encoding"),
             ]),
             Line::from(vec![
                 Span::styled("  R      ", Style::default().fg(Color::Yellow)),
                 Span::raw("- Rescan directory for new files"),
-            ]),
-            Line::from(vec![
-                Span::styled("  D/Del  ", Style::default().fg(Color::Yellow)),
-                Span::raw("- Delete selected job"),
             ]),
             Line::from(vec![
                 Span::styled("  ↑/↓    ", Style::default().fg(Color::Yellow)),
@@ -885,7 +881,7 @@ impl HelpModal {
             ]),
             Line::from(vec![
                 Span::styled("  Space  ", Style::default().fg(Color::Yellow)),
-                Span::raw("- Toggle job status (Pending ↔ Skipped)"),
+                Span::raw("- Toggle job status (Pending ↔ Skipped, Failed → Skipped)"),
             ]),
             Line::from(""),
             Line::from(vec![Span::styled(
@@ -953,16 +949,8 @@ impl HelpModal {
                     .add_modifier(Modifier::BOLD),
             )]),
             Line::from(vec![
-                Span::styled("  ↑/↓    ", Style::default().fg(Color::Yellow)),
-                Span::raw("- Navigate job list"),
-            ]),
-            Line::from(vec![
-                Span::styled("  Space  ", Style::default().fg(Color::Yellow)),
-                Span::raw("- Toggle pause on selected job"),
-            ]),
-            Line::from(vec![
-                Span::styled("  D      ", Style::default().fg(Color::Yellow)),
-                Span::raw("- Delete selected job"),
+                Span::styled("  Esc/D/T ", Style::default().fg(Color::Yellow)),
+                Span::raw("- Return to dashboard"),
             ]),
             Line::from(""),
             Line::from(vec![Span::styled(
@@ -1000,5 +988,52 @@ impl HelpModal {
                 Span::raw("- Close help"),
             ]),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shortcut_lines() -> Vec<String> {
+        HelpModal::keyboard_shortcuts_content()
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    /// Lines between a section heading and the next blank line.
+    fn section(lines: &[String], heading: &str) -> Vec<String> {
+        lines
+            .iter()
+            .skip_while(|l| l.as_str() != heading)
+            .skip(1)
+            .take_while(|l| !l.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn shortcuts_have_no_stale_bindings() {
+        let lines = shortcut_lines();
+        let all = lines.join("\n");
+        assert!(!all.contains("Toggle pause"), "{all}");
+        assert!(!all.contains("D/Del"), "{all}");
+        assert_eq!(
+            section(&lines, "STATS SCREEN"),
+            ["  Esc/D/T - Return to dashboard"]
+        );
+    }
+
+    #[test]
+    fn dashboard_shortcuts_match_handlers() {
+        let dashboard = section(&shortcut_lines(), "DASHBOARD SCREEN");
+        assert!(dashboard.contains(&"  S      - Start queued encoding".to_string()));
+        assert!(
+            dashboard
+                .iter()
+                .any(|l| l.starts_with("  Space") && l.contains("Failed → Skipped"))
+        );
+        assert!(!dashboard.iter().any(|l| l.contains("Delete selected job")));
     }
 }
