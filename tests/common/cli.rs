@@ -48,6 +48,11 @@ impl CliEnv {
         self
     }
 
+    /// The tempdir holding cwd, media and config (what `normalize` hides).
+    pub fn root(&self) -> &Path {
+        self.root.path()
+    }
+
     pub fn cwd(&self) -> PathBuf {
         self.root.path().join("cwd")
     }
@@ -146,4 +151,61 @@ pub fn files_with_prefix(dir: &Path, prefix: &str) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Parse every stdout line as JSON; panics (naming the line) if any is not.
+pub fn json_lines(out: &Output) -> Vec<serde_json::Value> {
+    stdout(out)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not JSON ({e}): {l:?}")))
+        .collect()
+}
+
+/// Replace run-specific values so a JSON document can be snapshotted:
+/// `root` → `<root>`, the system temp dir → `<tmp>`, UUIDs → `<uuid>`, and
+/// the values of `ts`, `elapsed_s` and `pid` → fixed tokens.
+pub fn normalize(value: &mut serde_json::Value, root: &Path) {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => *s = normalize_str(s, root),
+        Value::Array(items) => items.iter_mut().for_each(|v| normalize(v, root)),
+        Value::Object(map) => {
+            for (key, v) in map.iter_mut() {
+                match key.as_str() {
+                    "ts" => *v = Value::from("<ts>"),
+                    "elapsed_s" => *v = Value::from("<elapsed>"),
+                    "pid" => *v = Value::from("<pid>"),
+                    _ => normalize(v, root),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn normalize_str(s: &str, root: &Path) -> String {
+    let s = s.replace(&*root.to_string_lossy(), "<root>");
+    let tmp = std::env::temp_dir();
+    let tmp = tmp.to_string_lossy();
+    let s = s.replace(tmp.trim_end_matches('/'), "<tmp>");
+    replace_uuids(&s)
+}
+
+fn replace_uuids(s: &str) -> String {
+    const LEN: usize = 36;
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        if let Some(window) = s.get(i..i + LEN) {
+            if uuid::Uuid::try_parse(window).is_ok() && window.as_bytes()[8] == b'-' {
+                out.push_str("<uuid>");
+                i += LEN;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }

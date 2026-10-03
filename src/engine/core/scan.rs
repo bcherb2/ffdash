@@ -10,6 +10,25 @@ use walkdir::WalkDir;
 /// Default video file extensions to scan for
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "wmv"];
 
+/// `last_error` of a job skipped because its output path is its input path.
+pub const SKIP_SAME_AS_INPUT_MSG: &str = "Output path same as input — enable overwrite to re-encode in place (temp file safety protects the original)";
+
+/// `last_error` prefix of a job skipped because the input is already VP9/AV1.
+pub const ALREADY_ENCODED_PREFIX: &str = "Already ";
+
+/// Machine-readable reason a job is Skipped (`None` if it is not):
+/// `same_as_input`, `already_target_codec` or `output_exists`.
+pub fn skip_reason(job: &VideoJob) -> Option<&'static str> {
+    if job.status != JobStatus::Skipped {
+        return None;
+    }
+    Some(match job.last_error.as_deref() {
+        Some(SKIP_SAME_AS_INPUT_MSG) => "same_as_input",
+        Some(msg) if msg.starts_with(ALREADY_ENCODED_PREFIX) => "already_target_codec",
+        _ => "output_exists",
+    })
+}
+
 /// Check if a path has a video file extension
 pub fn is_video_file(path: &Path) -> bool {
     if let Some(ext) = path.extension() {
@@ -96,10 +115,7 @@ pub fn build_job_from_path(
     // Safety: block in-place encoding unless overwrite is enabled (temp file safety protects the original)
     if !overwrite && paths_are_same_file(&input_path, &output_path) {
         job.status = JobStatus::Skipped;
-        job.last_error = Some(
-            "Output path same as input — enable overwrite to re-encode in place (temp file safety protects the original)"
-                .to_string(),
-        );
+        job.last_error = Some(SKIP_SAME_AS_INPUT_MSG.to_string());
         let _ = write_debug_log(&format!(
             "Skipping {}: output path is the same as input",
             input_path.display(),
@@ -128,7 +144,11 @@ pub fn build_job_from_path(
                 let codec_lower = codec.to_lowercase();
                 if codec_lower == "vp9" || codec_lower == "av1" {
                     job.status = JobStatus::Skipped;
-                    job.last_error = Some(format!("Already {} encoded", codec.to_uppercase()));
+                    job.last_error = Some(format!(
+                        "{}{} encoded",
+                        ALREADY_ENCODED_PREFIX,
+                        codec.to_uppercase()
+                    ));
                     let _ = write_debug_log(&format!(
                         "Skipping {}: already encoded as {}",
                         input_path.display(),
@@ -179,6 +199,34 @@ pub fn build_job_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn skipped(last_error: Option<&str>) -> VideoJob {
+        let mut job = VideoJob::new("in.mp4".into(), "in.webm".into(), "vp9-good".into());
+        job.status = JobStatus::Skipped;
+        job.last_error = last_error.map(str::to_string);
+        job
+    }
+
+    #[test]
+    fn skip_reason_classifies_each_skip() {
+        let pending = VideoJob::new("in.mp4".into(), "in.webm".into(), "vp9-good".into());
+        assert_eq!(skip_reason(&pending), None);
+        assert_eq!(
+            skip_reason(&skipped(Some(SKIP_SAME_AS_INPUT_MSG))),
+            Some("same_as_input")
+        );
+        assert_eq!(
+            skip_reason(&skipped(Some("Already AV1 encoded"))),
+            Some("already_target_codec")
+        );
+        assert_eq!(skip_reason(&skipped(None)), Some("output_exists"));
+        assert_eq!(
+            skip_reason(&skipped(Some(
+                "Output already exists (detected at dispatch)"
+            ))),
+            Some("output_exists")
+        );
+    }
 
     #[test]
     fn scan_skips_exactly_the_temp_output_prefix() {

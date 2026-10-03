@@ -158,6 +158,10 @@ pub struct JobArgs {
     /// Do not skip inputs already encoded as VP9/AV1 (overrides config)
     #[arg(long, conflicts_with = "skip_vp9_av1")]
     pub no_skip_vp9_av1: bool,
+
+    /// Machine-readable output: one JSON object per line on stdout
+    #[arg(long)]
+    pub json: bool,
 }
 
 pub fn parse() -> Cli {

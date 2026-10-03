@@ -1,0 +1,5 @@
+---
+source: src/output.rs
+expression: "line(&JobView::new(&fixed_job(JobStatus::Pending)))"
+---
+{"schema":1,"job_id":"00000000-0000-0000-0000-000000000000","input":"/media/in.mp4","output":"/media/in.webm","profile":"vp9-good","status":"pending","skip_reason":null,"skip_detail":null,"duration_s":12.5,"input_bytes":null}

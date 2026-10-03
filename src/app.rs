@@ -1,4 +1,5 @@
 use crate::cli::{Cli, Commands, JobArgs};
+use crate::output;
 use ffdash::{config, engine, ui};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -371,18 +372,26 @@ fn handle_probe(file: std::path::PathBuf) {
 fn handle_scan(args: &JobArgs) {
     let plan = require_plan(args);
     let dir = job_root(args);
-    println!("Scanning directory: {}", dir.display());
+    if !args.json {
+        println!("Scanning directory: {}", dir.display());
+    }
 
     match plan_jobs(&dir, &plan) {
         Ok(jobs) => {
             for job in &jobs {
-                println!(
-                    "- {} -> {}",
-                    job.input_path.display(),
-                    job.output_path.display()
-                );
+                if args.json {
+                    output::emit(&output::JobView::new(job));
+                } else {
+                    println!(
+                        "- {} -> {}",
+                        job.input_path.display(),
+                        job.output_path.display()
+                    );
+                }
             }
-            println!("Total jobs: {}", jobs.len());
+            if !args.json {
+                println!("Total jobs: {}", jobs.len());
+            }
         }
         Err(e) => {
             eprintln!("Error scanning directory: {:#}", e);
@@ -536,13 +545,38 @@ fn load_profile_for_validation(name: &str) -> anyhow::Result<engine::core::Profi
 fn handle_dry_run(args: &JobArgs) {
     let plan = require_plan(args);
     let dir = job_root(args);
-    println!("Dry run: building ffmpeg commands for {}", dir.display());
+    if !args.json {
+        println!("Dry run: building ffmpeg commands for {}", dir.display());
+    }
 
     match plan_jobs(&dir, &plan) {
         Ok(jobs) => {
             for job in &jobs {
-                for cmd in engine::build_ffmpeg_cmds_with_profile(job, None, &plan.profile) {
-                    println!("{:?}", cmd);
+                // Skipped jobs would never run, so they get no commands.
+                let commands: Vec<Vec<String>> = if job.status == engine::JobStatus::Pending {
+                    engine::build_ffmpeg_cmds_with_profile(job, None, &plan.profile)
+                        .iter()
+                        .map(output::argv)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if args.json {
+                    output::emit(&output::DryRunView::new(
+                        job,
+                        commands,
+                        plan.profile.vmaf_enabled,
+                    ));
+                } else if commands.is_empty() {
+                    println!(
+                        "# skipped {}: {}",
+                        job.input_path.display(),
+                        engine::skip_reason(job).unwrap_or("not pending")
+                    );
+                } else {
+                    let lines: Vec<String> =
+                        commands.iter().map(|a| output::shell_line(a)).collect();
+                    println!("{}", lines.join(" && \\\n"));
                 }
             }
         }

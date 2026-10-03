@@ -44,3 +44,7 @@ mod cli_blackbox;
 #[cfg(unix)]
 #[path = "integration/cli_job_args.rs"]
 mod cli_job_args;
+
+#[cfg(unix)]
+#[path = "integration/cli_json.rs"]
+mod cli_json;

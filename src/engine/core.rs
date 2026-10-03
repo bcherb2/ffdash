@@ -26,7 +26,10 @@ pub use ffmpeg_info::{
 pub use hw_config::HwEncodingConfig;
 pub use log::write_debug_log;
 pub use profile::{Profile, derive_output_path};
-pub use scan::{build_job_from_path, build_job_queue, is_video_file, scan, scan_streaming};
+pub use scan::{
+    ALREADY_ENCODED_PREFIX, SKIP_SAME_AS_INPUT_MSG, build_job_from_path, build_job_queue,
+    is_video_file, scan, scan_streaming, skip_reason,
+};
 pub use state::EncState;
 pub use types::{JobStatus, ProgressParser, VideoJob};
 pub use vp9_config::Vp9Config;

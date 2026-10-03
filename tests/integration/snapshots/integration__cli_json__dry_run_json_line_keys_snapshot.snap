@@ -1,0 +1,16 @@
+---
+source: tests/integration/cli_json.rs
+expression: keys
+---
+[
+  "commands",
+  "encoder",
+  "input",
+  "job_id",
+  "output",
+  "profile",
+  "schema",
+  "skip_reason",
+  "status",
+  "vmaf_calibration"
+]

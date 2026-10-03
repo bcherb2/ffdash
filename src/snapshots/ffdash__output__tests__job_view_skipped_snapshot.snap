@@ -1,0 +1,5 @@
+---
+source: src/output.rs
+expression: "line(&JobView::new(&job))"
+---
+{"schema":1,"job_id":"00000000-0000-0000-0000-000000000000","input":"/media/in.mp4","output":"/media/in.webm","profile":"vp9-good","status":"skipped","skip_reason":"already_target_codec","skip_detail":"Already VP9 encoded","duration_s":12.5,"input_bytes":null}

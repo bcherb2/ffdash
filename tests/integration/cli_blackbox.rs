@@ -4,6 +4,16 @@ use crate::common::cli::{CliEnv, files_with_prefix, stderr, stdout};
 use crate::common::ffmpeg_runner::{generate_test_video, is_ffmpeg_available};
 use ffdash::engine::core::{Profile, VideoJob, build_ffmpeg_cmds_with_profile, derive_output_path};
 
+/// The argv of every command a human `dry-run` printed (shell-quoted lines,
+/// passes joined by ` && \`), skipping the header and `# skipped` lines.
+fn dry_run_argvs(printed: &str) -> Vec<Vec<String>> {
+    printed
+        .lines()
+        .filter(|l| !l.starts_with("Dry run: ") && !l.starts_with('#'))
+        .map(|l| shlex::split(l.trim_end_matches(" && \\")).expect("shell-quoted line"))
+        .collect()
+}
+
 #[test]
 fn unknown_profile_exits_2_listing_valid_names() {
     for sub in ["scan", "dry-run", "encode-one"] {
@@ -43,11 +53,15 @@ fn dry_run_matches_library_command_for_every_builtin() {
             Some(profile.container.as_str())
         );
         let job = VideoJob::new(input.clone(), output, name.clone());
+        let printed_argvs = dry_run_argvs(&printed);
         for cmd in build_ffmpeg_cmds_with_profile(&job, None, &profile) {
-            let expected = format!("{:?}", cmd);
+            let expected: Vec<String> = std::iter::once(cmd.get_program())
+                .chain(cmd.get_args())
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
             assert!(
-                printed.contains(&expected),
-                "{name}:\n{printed}\nexpected:\n{expected}"
+                printed_argvs.contains(&expected),
+                "{name}:\n{printed}\nexpected:\n{expected:?}"
             );
         }
     }
@@ -62,8 +76,14 @@ fn dry_run_1080p_shrinker_uses_svtav1_and_mp4() {
 
     assert!(out.status.success(), "{}", stderr(&out));
     let printed = stdout(&out);
-    assert!(printed.contains("\"-c:v\" \"libsvtav1\""), "{printed}");
-    assert!(printed.contains("clip.mp4\""), "{printed}");
+    let argvs = dry_run_argvs(&printed);
+    assert_eq!(argvs.len(), 1, "{printed}");
+    let argv = &argvs[0];
+    assert!(
+        argv.windows(2).any(|w| w == ["-c:v", "libsvtav1"]),
+        "{printed}"
+    );
+    assert!(argv.last().unwrap().ends_with("clip.mp4"), "{printed}");
     assert!(!printed.contains("libvpx-vp9"), "{printed}");
 }
 

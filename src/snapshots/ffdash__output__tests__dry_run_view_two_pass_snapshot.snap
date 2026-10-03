@@ -1,0 +1,5 @@
+---
+source: src/output.rs
+expression: "line(&DryRunView::new(&fixed_job(JobStatus::Pending), cmds, true))"
+---
+{"schema":1,"job_id":"00000000-0000-0000-0000-000000000000","input":"/media/in.mp4","output":"/media/in.webm","profile":"vp9-good","status":"pending","skip_reason":null,"encoder":"libvpx-vp9","commands":[["ffmpeg","-i","/media/in.mp4","-c:v","libvpx-vp9","-pass","1","/dev/null"],["ffmpeg","-i","/media/in.mp4","-c:v","libvpx-vp9","-pass","2","/media/in.webm"]],"vmaf_calibration":true}

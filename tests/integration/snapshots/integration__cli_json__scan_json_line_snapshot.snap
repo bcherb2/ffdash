@@ -1,0 +1,16 @@
+---
+source: tests/integration/cli_json.rs
+expression: "lines[0]"
+---
+{
+  "duration_s": null,
+  "input": "<root>/media/a.mp4",
+  "input_bytes": 0,
+  "job_id": "<uuid>",
+  "output": "<root>/media/a.webm",
+  "profile": "vp9-good",
+  "schema": 1,
+  "skip_detail": null,
+  "skip_reason": null,
+  "status": "pending"
+}
