@@ -1,6 +1,7 @@
 //! Black-box tests that run the real `ffdash` binary via `common::cli::CliEnv`.
 
-use crate::common::cli::{CliEnv, stderr, stdout};
+use crate::common::cli::{CliEnv, files_with_prefix, stderr, stdout};
+use crate::common::ffmpeg_runner::{generate_test_video, is_ffmpeg_available};
 use ffdash::engine::core::{Profile, VideoJob, build_ffmpeg_cmds_with_profile, derive_output_path};
 
 #[test]
@@ -80,4 +81,61 @@ fn scan_1080p_shrinker_plans_mp4() {
         env.media().join("clip.mp4").display()
     );
     assert!(stdout(&out).contains(&expected), "{}", stdout(&out));
+}
+
+#[test]
+fn encode_one_empty_dir_exits_3() {
+    let env = CliEnv::new().with_profile("vp9-good");
+
+    let out = env.run_on_media("encode-one");
+
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+}
+
+#[test]
+fn encode_one_all_skipped_exits_3_and_leaves_inputs() {
+    let env = CliEnv::new().with_profile("vp9-good");
+    // clip.avi -> clip.webm already exists; clip.webm -> itself (same-file guard).
+    let avi = env.touch_media("clip.avi", b"avi bytes");
+    let webm = env.touch_media("clip.webm", b"webm bytes");
+
+    let out = env.run_on_media("encode-one");
+
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert_eq!(std::fs::read(&avi).unwrap(), b"avi bytes");
+    assert_eq!(std::fs::read(&webm).unwrap(), b"webm bytes");
+    assert_eq!(std::fs::read_dir(env.media()).unwrap().count(), 2);
+}
+
+#[test]
+fn encode_one_picks_the_pending_job_and_exits_1_on_failure() {
+    let env = CliEnv::new().with_profile("vp9-good");
+    env.touch_media("a.avi", b"skipped: output exists");
+    env.touch_media("a.webm", b"existing output");
+    env.touch_media("b.avi", b"pending but not a real video");
+
+    let out = env.run_on_media("encode-one");
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let all = format!("{}{}", stdout(&out), stderr(&out));
+    assert!(all.contains("b.avi"), "{all}");
+    assert!(!all.contains("a.avi"), "{all}");
+    assert!(!env.media().join("b.webm").exists());
+    assert!(files_with_prefix(&env.media(), ".ffdash_tmp_").is_empty());
+}
+
+#[test]
+fn encode_one_real_clip_exits_0() {
+    if !is_ffmpeg_available() {
+        eprintln!("Skipping test: FFmpeg not available");
+        return;
+    }
+    let env = CliEnv::new().with_profile("vp9-good");
+    generate_test_video(&env.media().join("clip.mp4"), 0.5, 160, 120).unwrap();
+
+    let out = env.run_on_media("encode-one");
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(env.media().join("clip.webm").is_file());
+    assert!(files_with_prefix(&env.media(), ".ffdash_tmp_").is_empty());
 }

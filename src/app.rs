@@ -3,7 +3,9 @@ use ffdash::{config, engine, ui};
 use std::process;
 
 mod exit_code {
+    pub const FAILURE: i32 = 1;
     pub const PROFILE_ERROR: i32 = 2;
+    pub const NOTHING_TO_DO: i32 = 3;
 }
 
 fn default_profile_name() -> String {
@@ -456,7 +458,7 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
         Ok(files) => {
             if files.is_empty() {
                 eprintln!("No video files found in {}", dir.display());
-                process::exit(0);
+                process::exit(exit_code::NOTHING_TO_DO);
             }
 
             let custom_output_dir: Option<&str> = None;
@@ -474,18 +476,34 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
                 cfg.defaults.skip_vp9_av1,
             );
 
-            if let Some(first_job) = jobs.get_mut(0) {
-                match engine::encode_job(first_job) {
-                    Ok(_) => println!("Encoded: {}", first_job.output_path.display()),
-                    Err(e) => eprintln!("Encoding failed: {:#}", e),
+            let Some(idx) = first_pending(&jobs) else {
+                eprintln!(
+                    "No pending jobs in {} ({} file(s) found, all skipped)",
+                    dir.display(),
+                    jobs.len()
+                );
+                process::exit(exit_code::NOTHING_TO_DO);
+            };
+            let job = &mut jobs[idx];
+            match engine::encode_job(job) {
+                Ok(_) => println!("Encoded: {}", job.output_path.display()),
+                Err(e) => {
+                    eprintln!("Encoding failed for {}: {:#}", job.input_path.display(), e);
+                    process::exit(exit_code::FAILURE);
                 }
             }
         }
         Err(e) => {
             eprintln!("Error scanning directory: {:#}", e);
-            process::exit(1);
+            process::exit(exit_code::FAILURE);
         }
     }
+}
+
+/// Index of the job `encode-one` should run: the first one still Pending.
+fn first_pending(jobs: &[engine::VideoJob]) -> Option<usize> {
+    jobs.iter()
+        .position(|j| j.status == engine::JobStatus::Pending)
 }
 
 fn handle_init_config() {
@@ -512,5 +530,38 @@ fn handle_init_config() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::{JobStatus, VideoJob};
+    use std::path::PathBuf;
+
+    fn job(name: &str, status: JobStatus) -> VideoJob {
+        let mut job = VideoJob::new(
+            PathBuf::from(format!("/in/{name}.mp4")),
+            PathBuf::from(format!("/out/{name}.webm")),
+            "vp9-good".to_string(),
+        );
+        job.status = status;
+        job
+    }
+
+    #[test]
+    fn first_pending_skips_leading_and_trailing_skipped_jobs() {
+        let jobs = vec![
+            job("a", JobStatus::Skipped),
+            job("b", JobStatus::Pending),
+            job("c", JobStatus::Skipped),
+        ];
+        assert_eq!(first_pending(&jobs), Some(1));
+    }
+
+    #[test]
+    fn first_pending_none_when_all_skipped() {
+        let jobs = vec![job("a", JobStatus::Skipped), job("b", JobStatus::Skipped)];
+        assert_eq!(first_pending(&jobs), None);
     }
 }
