@@ -222,3 +222,37 @@ fn encode_one_sigterm_exits_143_and_cleans_up() {
 fn encode_one_sighup_exits_129_and_cleans_up() {
     encode_one_interrupted_by(libc::SIGHUP);
 }
+
+#[test]
+fn check_ffmpeg_without_ffmpeg_on_path_exits_1() {
+    let env = CliEnv::new();
+
+    let out = env
+        .command()
+        .arg("check-ffmpeg")
+        .env("PATH", "")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+}
+
+#[test]
+fn check_vaapi_with_failed_preflight_exits_1() {
+    let env = CliEnv::new();
+
+    // No ffmpeg/vainfo reachable: the VAAPI and encoder checks must FAIL.
+    let out = env
+        .command()
+        .arg("check-vaapi")
+        .env("PATH", "")
+        .output()
+        .unwrap();
+
+    assert!(
+        stdout(&out).contains("FFmpeg vp9_vaapi: FAIL"),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+}

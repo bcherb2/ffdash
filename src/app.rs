@@ -176,39 +176,94 @@ fn handle_check_vaapi(test_encode: bool) {
     // 4. Optional test encode
     if test_encode {
         println!("4. Test Encode:");
-        let sample_input = std::env::var("FFDASH_SAMPLE_INPUT")
-            .unwrap_or_else(|_| "/workspace/samples/input.mp4".to_string());
+        let sample_input = std::env::var("FFDASH_SAMPLE_INPUT").ok();
+        let render_node =
+            hardware::detect_render_device().unwrap_or_else(|| "/dev/dri/renderD128".to_string());
+        let output_path =
+            std::env::temp_dir().join(format!("ffdash_vaapi_test_{}.webm", process::id()));
 
-        let output_path = "/tmp/ffdash_vaapi_test.webm";
-
-        println!("   Running test encode on {}", sample_input);
+        match &sample_input {
+            Some(input) => println!("   Running test encode on {}", input),
+            None => println!(
+                "   Running test encode on a synthetic 1s source via {}",
+                render_node
+            ),
+        }
         let status = Command::new("ffmpeg")
-            .args([
-                "-y",
+            .args(vaapi_test_encode_args(
+                sample_input.as_deref(),
+                &render_node,
+                &output_path,
+            ))
+            .status();
+
+        match status {
+            Ok(s) if s.success() => println!("   Test encode succeeded"),
+            Ok(s) => println!("   Test encode failed with status: {}", s),
+            Err(e) => println!("   Failed to run ffmpeg: {}", e),
+        }
+        let _ = std::fs::remove_file(&output_path);
+    }
+
+    // HuC is informational; any failed preflight check fails the command.
+    if !(preflight.platform_ok
+        && preflight.gpu_detected
+        && preflight.vaapi_ok
+        && preflight.encoder_ok)
+    {
+        process::exit(exit_code::FAILURE);
+    }
+}
+
+/// ffmpeg arguments for `check-vaapi --test-encode`. Without a sample input,
+/// a synthetic lavfi source is uploaded to `render_node`; with one
+/// (`FFDASH_SAMPLE_INPUT`), the sample is hardware-decoded as before.
+fn vaapi_test_encode_args(
+    sample_input: Option<&str>,
+    render_node: &str,
+    output: &std::path::Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-y".into()];
+    match sample_input {
+        Some(input) => args.extend(
+            [
                 "-hwaccel",
                 "vaapi",
                 "-hwaccel_output_format",
                 "vaapi",
                 "-i",
-                &sample_input,
-                "-c:v",
-                "vp9_vaapi",
-                "-b:v",
-                "0",
-                "-rc_mode",
-                "CQP",
-                "-qp",
-                "30",
-                output_path,
-            ])
-            .status();
-
-        match status {
-            Ok(s) if s.success() => println!("   Test encode succeeded, output: {}", output_path),
-            Ok(s) => println!("   Test encode failed with status: {}", s),
-            Err(e) => println!("   Failed to run ffmpeg: {}", e),
-        }
+                input,
+            ]
+            .map(String::from),
+        ),
+        None => args.extend([
+            "-init_hw_device".to_string(),
+            format!("vaapi=va:{}", render_node),
+            "-filter_hw_device".to_string(),
+            "va".to_string(),
+            "-f".to_string(),
+            "lavfi".to_string(),
+            "-i".to_string(),
+            "testsrc=duration=1:size=320x240:rate=30".to_string(),
+            "-vf".to_string(),
+            "format=nv12,hwupload".to_string(),
+        ]),
     }
+    args.extend(
+        [
+            "-c:v",
+            "vp9_vaapi",
+            "-b:v",
+            "0",
+            "-rc_mode",
+            "CQP",
+            "-qp",
+            "30",
+        ]
+        .map(String::from),
+    );
+    args.push(output.to_string_lossy().into_owned());
+    args
 }
 
 fn handle_probe(file: std::path::PathBuf) {
@@ -579,6 +634,29 @@ mod tests {
             job("c", JobStatus::Skipped),
         ];
         assert_eq!(first_pending(&jobs), Some(1));
+    }
+
+    #[test]
+    fn vaapi_test_encode_defaults_to_synthetic_source_on_render_node() {
+        let out = std::path::Path::new("/tmp/ffdash_vaapi_test_1.webm");
+        let args = vaapi_test_encode_args(None, "/dev/dri/renderD129", out);
+        let joined = args.join(" ");
+        assert!(joined.contains("-init_hw_device vaapi=va:/dev/dri/renderD129"));
+        assert!(joined.contains("-f lavfi -i testsrc=duration=1:size=320x240:rate=30"));
+        assert!(joined.contains("-vf format=nv12,hwupload -c:v vp9_vaapi"));
+        assert!(!joined.contains("/workspace/samples"));
+        assert_eq!(args.last().unwrap(), "/tmp/ffdash_vaapi_test_1.webm");
+    }
+
+    #[test]
+    fn vaapi_test_encode_sample_input_keeps_hw_decode_path() {
+        let out = std::path::Path::new("/tmp/o.webm");
+        let args = vaapi_test_encode_args(Some("/samples/in.mp4"), "/dev/dri/renderD128", out);
+        let joined = args.join(" ");
+        assert!(joined.starts_with(
+            "-y -hwaccel vaapi -hwaccel_output_format vaapi -i /samples/in.mp4 -c:v vp9_vaapi"
+        ));
+        assert!(!joined.contains("lavfi"));
     }
 
     #[test]
