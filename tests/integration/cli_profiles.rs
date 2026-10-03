@@ -266,3 +266,46 @@ fn delete_removes_a_corrupt_file() {
     assert!(stderr(&out).contains("corrupt"), "{}", stderr(&out));
     assert!(!broken.exists());
 }
+
+#[test]
+fn validate_software_profile_exits_0_and_unknown_exits_2() {
+    let env = CliEnv::new();
+
+    let ok = env.run(&["profiles", "validate", "vp9-good"]);
+    assert_eq!(ok.status.code(), Some(0), "{}{}", stdout(&ok), stderr(&ok));
+    assert!(stdout(&ok).contains("vp9-good - VALID"), "{}", stdout(&ok));
+
+    let json = env.run(&["profiles", "validate", "vp9-good", "--json"]);
+    let summary = &json_lines(&json)[0];
+    assert_eq!(summary["schema"], 1);
+    assert_eq!(summary["total"], 1);
+    assert_eq!(summary["valid"], 1);
+
+    let unknown = env.run(&["profiles", "validate", "vp9-good", "nope"]);
+    assert_eq!(unknown.status.code(), Some(2), "{}", stdout(&unknown));
+    assert!(
+        stdout(&unknown).contains("nope - INVALID"),
+        "{}",
+        stdout(&unknown)
+    );
+}
+
+#[test]
+fn diff_identical_is_empty_and_different_lists_paths() {
+    let env = CliEnv::new();
+
+    let same = env.run(&["profiles", "diff", "vp9-good", "vp9-good", "--json"]);
+    assert!(same.status.success(), "{}", stderr(&same));
+    let line = &json_lines(&same)[0];
+    assert_eq!(line["changes"], serde_json::json!([]));
+    assert_eq!(line["a"]["source"], "internal");
+
+    let differ = env.run(&["profiles", "diff", "vp9-good", "vp9-best"]);
+    assert!(differ.status.success(), "{}", stderr(&differ));
+    assert!(stdout(&differ).contains("name: "), "{}", stdout(&differ));
+    assert!(stdout(&differ).contains(" → "), "{}", stdout(&differ));
+
+    let unknown = env.run(&["profiles", "diff", "vp9-good", "nope"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+}

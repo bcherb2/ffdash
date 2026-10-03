@@ -276,7 +276,7 @@ validate-profiles:
 		exit 1; \
 	fi
 	@echo "$(COLOR_BLUE)Validating profiles: $(PROFILES)...$(COLOR_RESET)"
-	$(CARGO) run --bin ffdash --release --features dev-tools -- validate-profile $$(echo $(PROFILES) | tr ',' ' ')
+	$(CARGO) run --bin ffdash --release -- profiles validate $$(echo $(PROFILES) | tr ',' ' ')
 
 remote-smoke:
 	@if [ -z "$(HOST)" ]; then \

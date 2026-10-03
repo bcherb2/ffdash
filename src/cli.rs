@@ -130,18 +130,6 @@ pub enum Commands {
         #[arg(long, value_name = "DIR")]
         output_dir: Option<PathBuf>,
     },
-
-    /// Validate profile configuration (pre-flight check before remote deployment)
-    #[cfg(feature = "dev-tools")]
-    ValidateProfile {
-        /// Comma-separated profile names to validate
-        #[arg(value_delimiter = ',')]
-        profiles: Vec<String>,
-
-        /// Output format (pretty or json)
-        #[arg(long, value_enum, default_value_t = ValidationFormat::Pretty)]
-        format: ValidationFormat,
-    },
 }
 
 /// Job selection and output policy shared by `scan`, `dry-run` and the encoders.
@@ -255,6 +243,29 @@ pub enum ProfilesCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Show what differs between two profiles
+    Diff {
+        /// First profile name
+        a: String,
+
+        /// Second profile name
+        b: String,
+
+        /// One JSON object: {a, b, changes: [{path, a, b}]}
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Check profiles against encoder parameter rules (pre-flight)
+    Validate {
+        /// Profile names
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+
+        /// One JSON object: {total, valid, invalid, results}
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// A hook command: an argv split with shell-like quoting (never run by a shell).
@@ -294,13 +305,6 @@ pub fn parse() -> Cli {
 #[cfg(feature = "dev-tools")]
 #[derive(clap::ValueEnum, Clone, Copy)]
 pub enum SmokeFormat {
-    Pretty,
-    Json,
-}
-
-#[cfg(feature = "dev-tools")]
-#[derive(clap::ValueEnum, Clone, Copy)]
-pub enum ValidationFormat {
     Pretty,
     Json,
 }

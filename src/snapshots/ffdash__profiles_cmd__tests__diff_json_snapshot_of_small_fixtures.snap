@@ -1,0 +1,26 @@
+---
+source: src/profiles_cmd.rs
+expression: "serde_json::to_string_pretty(&changes(a, b)).unwrap()"
+---
+[
+  {
+    "path": "codec.cpu_used",
+    "a": 2,
+    "b": 8
+  },
+  {
+    "path": "extra",
+    "a": "x",
+    "b": null
+  },
+  {
+    "path": "name",
+    "a": "a",
+    "b": "b"
+  },
+  {
+    "path": "tiles[1]",
+    "a": 1,
+    "b": 2
+  }
+]

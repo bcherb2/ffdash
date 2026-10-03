@@ -4,6 +4,7 @@ use crate::cli::ProfilesCmd;
 use crate::{exit_code, output};
 use ffdash::engine::core::{Profile, ProfileSource, SaveError, slug_filename, write_atomic};
 use serde::Serialize;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub fn run(cmd: ProfilesCmd) -> i32 {
@@ -22,6 +23,8 @@ pub fn run(cmd: ProfilesCmd) -> i32 {
             json,
         } => import(&file, name, replace, json),
         ProfilesCmd::Delete { name, json } => delete(&name, json),
+        ProfilesCmd::Diff { a, b, json } => diff(&a, &b, json),
+        ProfilesCmd::Validate { names, json } => validate(&names, json),
     }
 }
 
@@ -314,5 +317,241 @@ fn delete(name: &str, json: bool) -> i32 {
             eprintln!("Error: cannot delete {}: {}", path.display(), e);
             exit_code::FAILURE
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+struct Change {
+    path: String,
+    a: Option<Value>,
+    b: Option<Value>,
+}
+
+fn join_path(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_string()
+    } else {
+        format!("{}.{}", path, key)
+    }
+}
+
+/// Leaf-level differences between `a` and `b`: objects compare by the sorted
+/// union of keys (`None` = absent), equal-length arrays by index, anything
+/// else as a whole.
+fn diff_values(a: Option<&Value>, b: Option<&Value>, path: &str, out: &mut Vec<Change>) {
+    match (a, b) {
+        (Some(Value::Object(x)), Some(Value::Object(y))) => {
+            let keys: std::collections::BTreeSet<&String> = x.keys().chain(y.keys()).collect();
+            for key in keys {
+                diff_values(x.get(key), y.get(key), &join_path(path, key), out);
+            }
+        }
+        (Some(Value::Array(x)), Some(Value::Array(y))) if x.len() == y.len() => {
+            for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                diff_values(Some(p), Some(q), &format!("{}[{}]", path, i), out);
+            }
+        }
+        _ if a != b => out.push(Change {
+            path: path.to_string(),
+            a: a.cloned(),
+            b: b.cloned(),
+        }),
+        _ => {}
+    }
+}
+
+fn diff(a_name: &str, b_name: &str, json: bool) -> i32 {
+    let (a, a_src, _) = match resolve(a_name) {
+        Ok(found) => found,
+        Err(code) => return code,
+    };
+    let (b, b_src, _) = match resolve(b_name) {
+        Ok(found) => found,
+        Err(code) => return code,
+    };
+    let (Ok(a_value), Ok(b_value)) = (serde_json::to_value(&a), serde_json::to_value(&b)) else {
+        eprintln!("Error: cannot serialize profiles");
+        return exit_code::FAILURE;
+    };
+    let mut changes = Vec::new();
+    diff_values(Some(&a_value), Some(&b_value), "", &mut changes);
+
+    if json {
+        #[derive(Serialize)]
+        struct Side<'a> {
+            name: &'a str,
+            source: &'static str,
+        }
+        #[derive(Serialize)]
+        struct DiffView<'a> {
+            a: Side<'a>,
+            b: Side<'a>,
+            changes: &'a [Change],
+        }
+        output::emit(&DiffView {
+            a: Side {
+                name: &a.name,
+                source: a_src.as_str(),
+            },
+            b: Side {
+                name: &b.name,
+                source: b_src.as_str(),
+            },
+            changes: &changes,
+        });
+    } else {
+        let show = |v: &Option<Value>| v.as_ref().map_or("(absent)".to_string(), Value::to_string);
+        for c in &changes {
+            println!("{}: {} → {}", c.path, show(&c.a), show(&c.b));
+        }
+    }
+    exit_code::SUCCESS
+}
+
+fn validate(names: &[String], json: bool) -> i32 {
+    use ffdash::engine::validate::{HardwareAvailability, ValidationError, validate_profile};
+
+    #[derive(Serialize)]
+    struct ValidationResult {
+        profile: String,
+        valid: bool,
+        errors: Vec<ValidationError>,
+    }
+
+    #[derive(Serialize)]
+    struct ValidationSummary {
+        total: usize,
+        valid: usize,
+        invalid: usize,
+        results: Vec<ValidationResult>,
+    }
+
+    let hw = HardwareAvailability::default();
+    let mut unresolved = false;
+    let mut results = Vec::new();
+    for name in names {
+        let profile = match Profile::resolve(name) {
+            Ok(p) => p,
+            Err(e) => {
+                unresolved = true;
+                results.push(ValidationResult {
+                    profile: name.clone(),
+                    valid: false,
+                    errors: vec![ValidationError {
+                        field: "profile".to_string(),
+                        message: format!("Failed to load profile: {}", e),
+                        encoder: "unknown".to_string(),
+                    }],
+                });
+                continue;
+            }
+        };
+        let errors = validate_profile(&profile, hw).err().unwrap_or_default();
+        results.push(ValidationResult {
+            profile: profile.name.clone(),
+            valid: errors.is_empty(),
+            errors,
+        });
+    }
+
+    let valid = results.iter().filter(|r| r.valid).count();
+    let summary = ValidationSummary {
+        total: results.len(),
+        valid,
+        invalid: results.len() - valid,
+        results,
+    };
+
+    if json {
+        output::emit(&summary);
+    } else {
+        println!("=== Profile Validation ===");
+        println!(
+            "Total: {} | Valid: {} | Invalid: {}",
+            summary.total, summary.valid, summary.invalid
+        );
+        println!();
+        for result in &summary.results {
+            if result.valid {
+                println!("✓ {} - VALID", result.profile);
+            } else {
+                println!("✗ {} - INVALID", result.profile);
+                for err in &result.errors {
+                    println!("  - [{}] {}: {}", err.encoder, err.field, err.message);
+                }
+            }
+        }
+    }
+
+    if unresolved {
+        exit_code::USAGE
+    } else if summary.invalid > 0 {
+        exit_code::FAILURE
+    } else {
+        exit_code::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn changes(a: Value, b: Value) -> Vec<Change> {
+        let mut out = Vec::new();
+        diff_values(Some(&a), Some(&b), "", &mut out);
+        out
+    }
+
+    #[test]
+    fn diff_values_cases() {
+        let same = json!({"a": 1, "n": {"x": [1, 2]}});
+        assert!(changes(same.clone(), same).is_empty());
+
+        assert_eq!(
+            changes(json!({"crf": 30}), json!({"crf": 32})),
+            [Change {
+                path: "crf".into(),
+                a: Some(json!(30)),
+                b: Some(json!(32))
+            }]
+        );
+        assert_eq!(
+            changes(
+                json!({"codec": {"cpu_used": 2}}),
+                json!({"codec": {"cpu_used": 8}})
+            )[0]
+            .path,
+            "codec.cpu_used"
+        );
+        assert_eq!(
+            changes(json!({"l": [1, 2]}), json!({"l": [1, 3]}))[0].path,
+            "l[1]"
+        );
+        assert_eq!(
+            changes(json!({"l": [1, 2]}), json!({"l": [1]})),
+            [Change {
+                path: "l".into(),
+                a: Some(json!([1, 2])),
+                b: Some(json!([1]))
+            }]
+        );
+        assert_eq!(
+            changes(json!({"only_a": true}), json!({})),
+            [Change {
+                path: "only_a".into(),
+                a: Some(json!(true)),
+                b: None
+            }]
+        );
+    }
+
+    #[test]
+    fn diff_json_snapshot_of_small_fixtures() {
+        let a = json!({"name": "a", "crf": 30, "codec": {"codec_type": "Vp9", "cpu_used": 2},
+                       "tiles": [0, 1], "extra": "x"});
+        let b = json!({"name": "b", "crf": 30, "codec": {"codec_type": "Vp9", "cpu_used": 8},
+                       "tiles": [0, 2]});
+        insta::assert_snapshot!(serde_json::to_string_pretty(&changes(a, b)).unwrap());
     }
 }

@@ -189,10 +189,6 @@ pub fn run(cli: Cli) {
                 input,
                 output_dir,
             ),
-            #[cfg(feature = "dev-tools")]
-            Commands::ValidateProfile { profiles, format } => {
-                handle_validate_profile(profiles, format)
-            }
         }
         return;
     }
@@ -495,107 +491,6 @@ fn handle_smoke_test(
             process::exit(1);
         }
     }
-}
-
-#[cfg(feature = "dev-tools")]
-fn handle_validate_profile(profiles: Vec<String>, format: crate::cli::ValidationFormat) {
-    use engine::validate::{HardwareAvailability, validate_profile};
-    use serde::Serialize;
-
-    #[derive(Serialize)]
-    struct ValidationResult {
-        profile: String,
-        valid: bool,
-        errors: Vec<engine::validate::ValidationError>,
-    }
-
-    #[derive(Serialize)]
-    struct ValidationSummary {
-        total: usize,
-        valid: usize,
-        invalid: usize,
-        results: Vec<ValidationResult>,
-    }
-
-    let hw = HardwareAvailability::default();
-    let mut results = Vec::new();
-
-    for profile_name in &profiles {
-        // Load profile using the same logic as smoke tests
-        let profile = match load_profile_for_validation(profile_name) {
-            Ok(p) => p,
-            Err(e) => {
-                results.push(ValidationResult {
-                    profile: profile_name.clone(),
-                    valid: false,
-                    errors: vec![engine::validate::ValidationError {
-                        field: "profile".to_string(),
-                        message: format!("Failed to load profile: {}", e),
-                        encoder: "unknown".to_string(),
-                    }],
-                });
-                continue;
-            }
-        };
-
-        match validate_profile(&profile, hw) {
-            Ok(()) => results.push(ValidationResult {
-                profile: profile.name.clone(),
-                valid: true,
-                errors: vec![],
-            }),
-            Err(errors) => results.push(ValidationResult {
-                profile: profile.name.clone(),
-                valid: false,
-                errors,
-            }),
-        }
-    }
-
-    let valid_count = results.iter().filter(|r| r.valid).count();
-    let summary = ValidationSummary {
-        total: results.len(),
-        valid: valid_count,
-        invalid: results.len() - valid_count,
-        results,
-    };
-
-    match format {
-        crate::cli::ValidationFormat::Pretty => {
-            println!("=== Profile Validation ===");
-            println!(
-                "Total: {} | Valid: {} | Invalid: {}",
-                summary.total, summary.valid, summary.invalid
-            );
-            println!();
-            for result in &summary.results {
-                if result.valid {
-                    println!("✓ {} - VALID", result.profile);
-                } else {
-                    println!("✗ {} - INVALID", result.profile);
-                    for err in &result.errors {
-                        println!("  - [{}] {}: {}", err.encoder, err.field, err.message);
-                    }
-                }
-            }
-        }
-        crate::cli::ValidationFormat::Json => match serde_json::to_string_pretty(&summary) {
-            Ok(json) => println!("{}", json),
-            Err(e) => {
-                eprintln!("Failed to serialize JSON: {}", e);
-                process::exit(1);
-            }
-        },
-    }
-
-    if summary.invalid > 0 {
-        process::exit(1);
-    }
-}
-
-#[cfg(feature = "dev-tools")]
-fn load_profile_for_validation(name: &str) -> anyhow::Result<engine::core::Profile> {
-    Ok(engine::core::Profile::resolve(name)?)
 }
 
 fn handle_dry_run(args: &JobArgs) {
