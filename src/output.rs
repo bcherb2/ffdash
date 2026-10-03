@@ -26,19 +26,31 @@ struct Doc<'a, T: Serialize> {
 /// A write error (e.g. the reader went away) is logged once and further
 /// output is dropped; it never panics and never changes the exit code.
 pub fn emit<T: Serialize>(body: &T) {
-    if STDOUT_GONE.load(Ordering::Relaxed) {
-        return;
+    if let Some(line) = to_line(body) {
+        print_line(&line);
     }
-    let line = match serde_json::to_string(&Doc {
+}
+
+/// The `{schema, ..body}` line `emit` would print (no newline); `None` (and a
+/// log line) if serialization fails.
+pub fn to_line<T: Serialize>(body: &T) -> Option<String> {
+    match serde_json::to_string(&Doc {
         schema: SCHEMA,
         body,
     }) {
-        Ok(line) => line,
+        Ok(line) => Some(line),
         Err(e) => {
             let _ = engine::write_debug_log(&format!("[json] serialization failed: {}", e));
-            return;
+            None
         }
-    };
+    }
+}
+
+/// Print one already-serialized line on stdout and flush (see [`emit`]).
+pub fn print_line(line: &str) {
+    if STDOUT_GONE.load(Ordering::Relaxed) {
+        return;
+    }
     let mut out = std::io::stdout().lock();
     if let Err(e) = writeln!(out, "{}", line).and_then(|_| out.flush()) {
         if !STDOUT_GONE.swap(true, Ordering::Relaxed) {

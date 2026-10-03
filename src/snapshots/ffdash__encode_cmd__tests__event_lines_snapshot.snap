@@ -1,0 +1,10 @@
+---
+source: src/encode_cmd.rs
+expression: "lines.join(\"\\n\")"
+---
+{"schema":1,"seq":1,"ts":"2026-01-02T03:04:05.678Z","run_id":"00000000-0000-0000-0000-000000000000","event":"run_started","root":"/media","profile":"vp9-good","total":3,"pending":2,"skipped":1,"limit":null,"log_dir":"/logs","pid":4242,"janitor_removed":["/media/.ffdash_tmp_old.webm"]}
+{"schema":1,"seq":2,"ts":"2026-01-02T03:04:05.678Z","run_id":"00000000-0000-0000-0000-000000000000","event":"job_skipped","job_id":"00000000-0000-0000-0000-000000000001","input":"/media/c.mp4","output":"/media/c.webm","skip_reason":"output_exists","skip_detail":null}
+{"schema":1,"seq":3,"ts":"2026-01-02T03:04:05.678Z","run_id":"00000000-0000-0000-0000-000000000000","event":"job_started","job_id":"00000000-0000-0000-0000-000000000001","input":"/media/a.mp4","output":"/media/a.webm","index":1,"of":2}
+{"schema":1,"seq":4,"ts":"2026-01-02T03:04:05.678Z","run_id":"00000000-0000-0000-0000-000000000000","event":"job_progress","job_id":"00000000-0000-0000-0000-000000000001","status":"running","pct":50.0,"out_time_s":1.5,"speed":2.0,"fps":30.0,"eta_s":3.0}
+{"schema":1,"seq":5,"ts":"2026-01-02T03:04:05.678Z","run_id":"00000000-0000-0000-0000-000000000000","event":"job_finished","job_id":"00000000-0000-0000-0000-000000000001","input":"/media/a.mp4","output":"/media/a.webm","outcome":"done","error":null,"elapsed_s":6.0,"input_bytes":1000,"output_bytes":500,"log":"/logs/jobs/x.log"}
+{"schema":1,"seq":6,"ts":"2026-01-02T03:04:05.678Z","run_id":"00000000-0000-0000-0000-000000000000","event":"run_finished","done":1,"failed":0,"cancelled":0,"skipped":1,"not_started":1,"exit_code":0,"elapsed_s":7.0,"error":null}
