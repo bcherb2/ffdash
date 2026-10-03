@@ -29,7 +29,8 @@ pub use fs_safe::write_atomic;
 pub use hw_config::HwEncodingConfig;
 pub use log::write_debug_log;
 pub use profile::{
-    Profile, ProfileError, ProfileSource, SavedEntry, derive_output_path, slug_filename,
+    Profile, ProfileError, ProfileSource, SaveError, SavedEntry, derive_output_path, slug_filename,
+    validate_profile_name,
 };
 pub use scan::{
     ALREADY_ENCODED_PREFIX, SKIP_SAME_AS_INPUT_MSG, build_job_from_path, build_job_queue,

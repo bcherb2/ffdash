@@ -2,7 +2,7 @@
 
 use crate::cli::ProfilesCmd;
 use crate::{exit_code, output};
-use ffdash::engine::core::{Profile, ProfileSource, slug_filename, write_atomic};
+use ffdash::engine::core::{Profile, ProfileSource, SaveError, slug_filename, write_atomic};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,13 @@ pub fn run(cmd: ProfilesCmd) -> i32 {
             output,
             force,
         } => export(&name, output.as_deref(), force),
+        ProfilesCmd::Import {
+            file,
+            name,
+            replace,
+            json,
+        } => import(&file, name, replace, json),
+        ProfilesCmd::Delete { name, json } => delete(&name, json),
     }
 }
 
@@ -185,6 +192,126 @@ fn export(name: &str, output: Option<&Path>, force: bool) -> i32 {
         Ok(()) => exit_code::SUCCESS,
         Err(e) => {
             eprintln!("Error: cannot write {}: {}", path.display(), e);
+            exit_code::FAILURE
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ChangeView<'a> {
+    action: &'static str,
+    name: &'a str,
+    file: String,
+}
+
+fn report_change(json: bool, action: &'static str, name: &str, file: &Path) {
+    if json {
+        output::emit(&ChangeView {
+            action,
+            name,
+            file: lossy(file),
+        });
+    } else {
+        println!("{} '{}' ({})", action, name, file.display());
+    }
+}
+
+fn import(file: &Path, rename: Option<String>, replace: bool, json: bool) -> i32 {
+    let mut profile: Profile = match std::fs::read_to_string(file)
+        .map_err(|e| e.to_string())
+        .and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string()))
+    {
+        Ok(profile) => profile,
+        Err(e) => {
+            eprintln!("Error: cannot import {}: {}", file.display(), e);
+            return exit_code::USAGE;
+        }
+    };
+    profile.sync_legacy_fields();
+    if let Some(name) = rename {
+        profile.name = name;
+    }
+    let dir = match Profile::profiles_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Error: cannot access profiles directory: {}", e);
+            return exit_code::FAILURE;
+        }
+    };
+    match profile.save_checked(&dir, replace) {
+        Ok(path) => {
+            report_change(json, "imported", &profile.name, &path);
+            exit_code::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            match e {
+                SaveError::InvalidName(_) => exit_code::USAGE,
+                SaveError::Exists(_) | SaveError::Collision { .. } | SaveError::Io(_) => {
+                    exit_code::FAILURE
+                }
+            }
+        }
+    }
+}
+
+/// Delete the saved file for `name`. A corrupt file is deleted (that is the
+/// recovery path); a file holding a differently-named profile is refused.
+fn delete(name: &str, json: bool) -> i32 {
+    let dir = match Profile::profiles_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Error: cannot access profiles directory: {}", e);
+            return exit_code::FAILURE;
+        }
+    };
+    if name.contains(['/', '\\']) || name.starts_with('.') || name.is_empty() {
+        eprintln!("Error: invalid profile name '{}'", name);
+        return exit_code::USAGE;
+    }
+    let path = dir.join(slug_filename(name));
+    if path.symlink_metadata().is_err() {
+        let builtin = Profile::builtin_names()
+            .into_iter()
+            .chain(Profile::internal_names())
+            .any(|n| n.to_lowercase() == name.to_lowercase());
+        if builtin {
+            eprintln!(
+                "Error: '{}' is a built-in profile and cannot be deleted",
+                name
+            );
+        } else {
+            eprintln!("Error: no saved profile named '{}'", name);
+        }
+        return exit_code::USAGE;
+    }
+    let parsed = std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| serde_json::from_str::<Profile>(&text).map_err(|e| e.to_string()));
+    match parsed {
+        Ok(other) if other.name.to_lowercase() != name.to_lowercase() => {
+            eprintln!(
+                "Error: {} holds profile '{}', not '{}'; not deleted",
+                path.display(),
+                other.name,
+                name
+            );
+            return exit_code::FAILURE;
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!(
+            "Note: deleting corrupt profile file {}: {}",
+            path.display(),
+            e
+        ),
+    }
+    match std::fs::remove_file(&path) {
+        Ok(()) => {
+            report_change(json, "deleted", name, &path);
+            exit_code::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Error: cannot delete {}: {}", path.display(), e);
             exit_code::FAILURE
         }
     }

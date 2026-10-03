@@ -938,6 +938,36 @@ impl Profile {
         Ok(())
     }
 
+    /// [`Profile::save`] with the CLI's guards: the name must pass
+    /// [`validate_profile_name`]; an existing file for the same name (or an
+    /// unparseable one) is replaced only with `replace`; a file holding a
+    /// different profile whose name has the same slug is never replaced.
+    pub fn save_checked(
+        &self,
+        profiles_dir: &Path,
+        replace: bool,
+    ) -> Result<std::path::PathBuf, SaveError> {
+        validate_profile_name(&self.name).map_err(SaveError::InvalidName)?;
+        let path = profiles_dir.join(slug_filename(&self.name));
+        if path.symlink_metadata().is_ok() {
+            let existing = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|json| serde_json::from_str::<Profile>(&json).ok());
+            match existing {
+                Some(other) if other.name.to_lowercase() != self.name.to_lowercase() => {
+                    return Err(SaveError::Collision {
+                        file: path,
+                        other: other.name,
+                    });
+                }
+                _ if !replace => return Err(SaveError::Exists(path)),
+                _ => {}
+            }
+        }
+        self.save(profiles_dir)?;
+        Ok(path)
+    }
+
     /// Resolve a profile name strictly: saved profile on disk, then built-in
     /// display name, then internal short name. Unknown names are an error.
     pub fn resolve(name: &str) -> Result<Self, ProfileError> {
@@ -1099,6 +1129,54 @@ pub fn slug_filename(name: &str) -> String {
     format!("{}.json", name.to_lowercase().replace(' ', "_"))
 }
 
+/// Longest accepted profile name (in chars) for [`validate_profile_name`].
+pub const MAX_PROFILE_NAME_CHARS: usize = 64;
+
+/// Rules for names saved through the CLI: non-empty, at most 64 chars, no
+/// path separators or control characters, no leading `.`, and not
+/// (case-insensitively) a builtin display name or internal name.
+pub fn validate_profile_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("profile name is empty".to_string());
+    }
+    if name.chars().count() > MAX_PROFILE_NAME_CHARS {
+        return Err(format!(
+            "profile name is longer than {} characters",
+            MAX_PROFILE_NAME_CHARS
+        ));
+    }
+    if name.contains(['/', '\\']) || name.chars().any(char::is_control) {
+        return Err("profile name contains a path separator or control character".to_string());
+    }
+    if name.starts_with('.') {
+        return Err("profile name starts with '.'".to_string());
+    }
+    let reserved = Profile::builtin_names()
+        .into_iter()
+        .chain(Profile::internal_names())
+        .find(|n| n.to_lowercase() == name.to_lowercase());
+    if let Some(taken) = reserved {
+        return Err(format!("'{}' is a built-in profile name", taken));
+    }
+    Ok(())
+}
+
+/// Why [`Profile::save_checked`] refused to save.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("invalid profile name: {0}")]
+    InvalidName(String),
+    #[error("a saved profile already exists at {} (use --replace)", .0.display())]
+    Exists(std::path::PathBuf),
+    #[error("{} already holds profile '{other}', whose name maps to the same file", file.display())]
+    Collision {
+        file: std::path::PathBuf,
+        other: String,
+    },
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 /// Where [`Profile::resolve_with_source`] found a profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileSource {
@@ -1186,6 +1264,67 @@ pub fn derive_output_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_profile_name_table() {
+        let long = "x".repeat(MAX_PROFILE_NAME_CHARS + 1);
+        for bad in [
+            "",
+            "   ",
+            "../x",
+            "a/b",
+            "a\\b",
+            "nul\0byte",
+            ".hidden",
+            "1080p shrinker",
+            "VP9-GOOD",
+            long.as_str(),
+        ] {
+            assert!(validate_profile_name(bad).is_err(), "{bad:?} accepted");
+        }
+        for good in [
+            "nightly av1",
+            "Foo Bar",
+            &"y".repeat(MAX_PROFILE_NAME_CHARS),
+        ] {
+            assert!(validate_profile_name(good).is_ok(), "{good:?} rejected");
+        }
+    }
+
+    #[test]
+    fn save_checked_guards_existing_and_colliding_files() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let named = |name: &str| Profile {
+            name: name.to_string(),
+            ..Profile::get("vp9-good")
+        };
+
+        let path = named("Nightly").save_checked(dir.path(), false).unwrap();
+        assert_eq!(path, dir.path().join("nightly.json"));
+        assert!(matches!(
+            named("Nightly").save_checked(dir.path(), false),
+            Err(SaveError::Exists(_))
+        ));
+        named("nightly").save_checked(dir.path(), true).unwrap();
+
+        named("foo_bar").save(dir.path()).unwrap();
+        let before = std::fs::read(dir.path().join("foo_bar.json")).unwrap();
+        for replace in [false, true] {
+            match named("Foo Bar").save_checked(dir.path(), replace) {
+                Err(SaveError::Collision { other, .. }) => assert_eq!(other, "foo_bar"),
+                other => panic!("expected Collision, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            std::fs::read(dir.path().join("foo_bar.json")).unwrap(),
+            before
+        );
+
+        assert!(matches!(
+            named("../escape").save_checked(dir.path(), true),
+            Err(SaveError::InvalidName(_))
+        ));
+    }
 
     #[test]
     fn slug_filename_lowercases_and_underscores_spaces() {

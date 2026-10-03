@@ -136,3 +136,133 @@ fn export_to_file_refuses_to_clobber_without_force() {
         serde_json::to_value(Profile::get("vp9-good")).unwrap()
     );
 }
+
+fn export_fixture(env: &CliEnv, file: &str, name: &str, container: &str) -> String {
+    let mut value = serde_json::to_value(Profile::get("vp9-good")).unwrap();
+    value["name"] = name.into();
+    value["container"] = container.into();
+    let path = env.cwd().join(file);
+    std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn import_use_and_delete_round_trip() {
+    let env = CliEnv::new().with_profile("vp9-good");
+    env.touch_media("a.mp4", b"");
+    let file = export_fixture(&env, "nightly.json", "Nightly AV1", "mkv");
+
+    let imported = env.run(&["profiles", "import", &file, "--json"]);
+    assert!(imported.status.success(), "{}", stderr(&imported));
+    let change = &json_lines(&imported)[0];
+    assert_eq!(change["action"], "imported");
+    assert_eq!(change["name"], "Nightly AV1");
+    let saved = env.profiles_dir().join("nightly_av1.json");
+    assert_eq!(change["file"], saved.to_string_lossy().as_ref());
+
+    let listed = env.run(&["profiles", "list", "--json"]);
+    let names: Vec<String> = json_lines(&listed)[0]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str().map(str::to_string))
+        .collect();
+    assert!(names.contains(&"Nightly AV1".to_string()), "{names:?}");
+
+    let scan = env.run(&[
+        "scan",
+        &env.media_arg(),
+        "--profile",
+        "Nightly AV1",
+        "--json",
+    ]);
+    assert!(scan.status.success(), "{}", stderr(&scan));
+    assert!(
+        json_lines(&scan)[0]["output"]
+            .as_str()
+            .unwrap()
+            .ends_with("a.mkv")
+    );
+
+    let deleted = env.run(&["profiles", "delete", "Nightly AV1", "--json"]);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    assert_eq!(json_lines(&deleted)[0]["action"], "deleted");
+    assert!(!saved.exists());
+    let gone = env.run(&["profiles", "show", "Nightly AV1"]);
+    assert_eq!(gone.status.code(), Some(2));
+}
+
+#[test]
+fn import_refuses_existing_unless_replace_and_collisions_always() {
+    let env = CliEnv::new();
+    let first = export_fixture(&env, "a.json", "Foo Bar", "webm");
+    let again = export_fixture(&env, "b.json", "foo bar", "mkv");
+    let collide = export_fixture(&env, "c.json", "foo_bar", "mp4");
+
+    assert!(env.run(&["profiles", "import", &first]).status.success());
+    let exists = env.run(&["profiles", "import", &again]);
+    assert_eq!(exists.status.code(), Some(1), "{}", stderr(&exists));
+    assert!(
+        env.run(&["profiles", "import", &again, "--replace"])
+            .status
+            .success()
+    );
+    let before = std::fs::read(env.profiles_dir().join("foo_bar.json")).unwrap();
+    for extra in [&[][..], &["--replace"][..]] {
+        let out = env.run(&[&["profiles", "import", collide.as_str()][..], extra].concat());
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(stderr(&out).contains("foo bar"), "{}", stderr(&out));
+    }
+    assert_eq!(
+        std::fs::read(env.profiles_dir().join("foo_bar.json")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn import_invalid_file_or_name_exits_2() {
+    let env = CliEnv::new();
+    let bad = env.cwd().join("bad.json");
+    std::fs::write(&bad, b"{ nope").unwrap();
+    let good = export_fixture(&env, "g.json", "Fine", "webm");
+
+    let cases: [&[&str]; 4] = [
+        &["profiles", "import", &bad.to_string_lossy()],
+        &["profiles", "import", &good, "--name", "../escape"],
+        &["profiles", "import", &good, "--name", "1080p Shrinker"],
+        &["profiles", "import", &good, "--name", ""],
+    ];
+    for args in cases {
+        let out = env.run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+    }
+    assert!(!env.cwd().join("escape.json").exists());
+}
+
+#[test]
+fn delete_refuses_builtins_unknowns_and_other_profiles() {
+    let env = CliEnv::new();
+    saved_fixture(&env, "foo_bar");
+
+    for name in ["1080p Shrinker", "vp9-good", "nope", "../x"] {
+        let out = env.run(&["profiles", "delete", name]);
+        assert_eq!(out.status.code(), Some(2), "{name}: {}", stderr(&out));
+    }
+    let other = env.run(&["profiles", "delete", "Foo Bar"]);
+    assert_eq!(other.status.code(), Some(1), "{}", stderr(&other));
+    assert!(env.profiles_dir().join("foo_bar.json").exists());
+}
+
+#[test]
+fn delete_removes_a_corrupt_file() {
+    let env = CliEnv::new();
+    std::fs::create_dir_all(env.profiles_dir()).unwrap();
+    let broken = env.profiles_dir().join("broken.json");
+    std::fs::write(&broken, b"{ nope").unwrap();
+
+    let out = env.run(&["profiles", "delete", "broken"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("corrupt"), "{}", stderr(&out));
+    assert!(!broken.exists());
+}

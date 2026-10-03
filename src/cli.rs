@@ -227,6 +227,34 @@ pub enum ProfilesCmd {
         #[arg(long)]
         force: bool,
     },
+
+    /// Save a profile JSON file into the profiles directory
+    Import {
+        /// Profile JSON file (e.g. from `profiles export`)
+        file: PathBuf,
+
+        /// Save it under NAME instead of the name inside the file
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+
+        /// Replace an existing saved profile of the same name
+        #[arg(long)]
+        replace: bool,
+
+        /// One JSON object: {action, name, file}
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Delete a saved profile (built-in profiles cannot be deleted)
+    Delete {
+        /// Saved profile name
+        name: String,
+
+        /// One JSON object: {action, name, file}
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// A hook command: an argv split with shell-like quoting (never run by a shell).
