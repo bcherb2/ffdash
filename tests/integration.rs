@@ -72,3 +72,7 @@ mod cli_probe;
 #[cfg(unix)]
 #[path = "integration/cli_profiles.rs"]
 mod cli_profiles;
+
+#[cfg(unix)]
+#[path = "integration/cli_doctor.rs"]
+mod cli_doctor;

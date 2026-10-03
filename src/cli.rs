@@ -96,6 +96,20 @@ pub enum Commands {
         cmd: ProfilesCmd,
     },
 
+    /// Check that this host can run a profile into a directory (exit 1 if not)
+    Doctor {
+        /// Output directory to check for writability (defaults to current directory)
+        dir: Option<PathBuf>,
+
+        /// Profile to check (overrides FFDASH_PROFILE and the config default)
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+
+        /// One JSON object: {ready, checks, facts}
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Show config status and location, or create default config if missing
     InitConfig {
         /// One JSON object: {path, created, config}

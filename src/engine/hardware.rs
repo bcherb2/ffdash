@@ -92,6 +92,14 @@ fn ffmpeg_encoders_output() -> &'static str {
     })
 }
 
+/// True if `ffmpeg -encoders` lists exactly `name` (token match, so e.g.
+/// `vp9_qsv` does not match `vp9_qsv_foo`). False when ffmpeg is missing.
+pub fn ffmpeg_encoder_listed(name: &str) -> bool {
+    ffmpeg_encoders_output()
+        .split_whitespace()
+        .any(|token| token == name)
+}
+
 /// Cache for AV1 encoder availability checks
 static AV1_ENCODER_CACHE: OnceLock<Av1EncoderAvailability> = OnceLock::new();
 

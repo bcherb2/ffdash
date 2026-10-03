@@ -1,0 +1,53 @@
+---
+source: tests/integration/cli_doctor.rs
+expression: shape
+---
+{
+  "check_keys": [
+    "message",
+    "name",
+    "status"
+  ],
+  "checks": [
+    "ffmpeg",
+    "ffprobe",
+    "encoders",
+    "vmaf",
+    "hardware",
+    "config",
+    "profiles_dir",
+    "profile",
+    "output_dir",
+    "log_dir"
+  ],
+  "encoders": [
+    "av1_nvenc",
+    "av1_qsv",
+    "av1_vaapi",
+    "libaom-av1",
+    "libsvtav1",
+    "libvpx-vp9",
+    "vp9_qsv",
+    "vp9_vaapi"
+  ],
+  "facts": [
+    "config_path",
+    "encoders",
+    "ffmpeg_version",
+    "ffprobe_version",
+    "gpu_model",
+    "gpu_vendor",
+    "huc_loaded",
+    "log_dir",
+    "profile",
+    "profiles_dir",
+    "render_device",
+    "vmaf_filter"
+  ],
+  "top_level": [
+    "checks",
+    "facts",
+    "ready",
+    "schema"
+  ]
+}

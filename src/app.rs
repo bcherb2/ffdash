@@ -1,5 +1,5 @@
 use crate::cli::{Cli, Commands, JobArgs};
-use crate::{encode_cmd, exit_code, hooks, output, profiles_cmd};
+use crate::{doctor, encode_cmd, exit_code, hooks, output, profiles_cmd};
 use ffdash::{config, engine, ui};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -19,7 +19,7 @@ pub(crate) fn init_logging(flag: Option<&Path>) -> Result<(), String> {
 
 /// Profile precedence for job commands: `--profile` > `FFDASH_PROFILE` > config.
 /// An empty value counts as unset.
-fn select_profile_name(flag: Option<&str>, env: Option<&str>, config: &str) -> String {
+pub(crate) fn select_profile_name(flag: Option<&str>, env: Option<&str>, config: &str) -> String {
     [flag, env]
         .into_iter()
         .flatten()
@@ -173,6 +173,12 @@ pub fn run(cli: Cli) {
             )),
             Commands::InitConfig { json } => handle_init_config(json),
             Commands::Profiles { cmd } => process::exit(profiles_cmd::run(cmd)),
+            Commands::Doctor { dir, profile, json } => process::exit(doctor::run(
+                dir.as_deref(),
+                profile.as_deref(),
+                json,
+                log_dir,
+            )),
             #[cfg(feature = "dev-tools")]
             Commands::SmokeTest {
                 profiles,
