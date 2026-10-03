@@ -125,7 +125,7 @@ ffdash dry-run /path/to/video.mp4
 | Key | Action |
 |-----|--------|
 | `S` | Start encoding |
-| `SPACE` | Toggle pending / skipped |
+| `SPACE` | Toggle pending / skipped (failed → skipped) |
 | `C` | Open config |
 | `H` | Show help |
 | `T` | Toggle stats view |
@@ -214,6 +214,27 @@ ffdash dry-run FILE|DIR  # Preview FFmpeg commands
 ffdash encode-one DIR    # Encode only the first pending file
 ```
 
+- `check-ffmpeg` exits 1 if `ffmpeg` or `ffprobe` is missing. `check-vaapi` exits 1 if any preflight check (platform, GPU, VAAPI VP9, FFmpeg `vp9_vaapi`) fails; HuC firmware is informational only.
+- `check-vaapi --test-encode` encodes a synthetic 1-second test source on the detected render node, so no sample file is needed. Set `FFDASH_SAMPLE_INPUT=/path/to/video` to hardware-decode and encode a real file instead. The result is printed but does not change the exit code.
+- `scan`, `dry-run` and `encode-one` use the profile from `defaults.profile` in your config. An unknown or unreadable profile is an error that lists every valid profile name (exit code 2); there is no silent fallback to another profile.
+- `dry-run` prints the same FFmpeg command(s) the encode would run for that profile: the real encoder, the profile's output container, and both passes for two-pass (software VP9) profiles.
+
+### Exit Codes (`encode-one`)
+
+`encode-one` encodes the first **pending** job (files already skipped are passed over):
+
+| Code | Meaning |
+|------|---------|
+| `0` | Encoded successfully |
+| `1` | Encode failed, or the directory could not be scanned |
+| `2` | Usage error, or unknown/unreadable profile |
+| `3` | Nothing to do: no video files, or every job is skipped |
+| `128+N` | Stopped by signal N (`143` SIGTERM, `129` SIGHUP, `130` SIGINT) |
+
+### Signals
+
+`encode-one` and the TUI shut down cleanly on SIGTERM, SIGHUP and SIGINT (Linux/macOS). Running FFmpeg processes are asked to stop (SIGTERM, then SIGKILL after ~2s if they don't), partial temp outputs are removed, nothing half-encoded is published, and ffdash exits with `128 + signal` (`143`, `129`, `130`). The TUI also saves `.enc_state` (interrupted jobs are marked failed, "cancelled") and restores the terminal before exiting. A second signal exits immediately.
+
 ## Docker
 
 Build the image (requires local binary first):
@@ -269,6 +290,8 @@ Yes. Press `Q` to quit - if encodes are running, you'll be asked to confirm. Pro
 
 Supported formats: `.mp4`, `.mkv`, `.avi`, `.mov`, `.webm`, `.flv`, `.m4v`
 
+Files named `.ffdash_tmp_*` are in-progress (or crash-leftover) encode outputs and are never picked up as inputs.
+
 Press `R` to rescan the directory after adding files.
 
 **Why am I having issues encoding this Blu-ray?**
@@ -299,6 +322,7 @@ export TERM=xterm-256color
 |---------|----------|
 | "No hardware devices detected" | Verify `/dev/dri` exists (VA-API) or `--gpus all` is set (NVENC) |
 | Encoding fails immediately | Run `ffdash dry-run` and test the command manually with `ffmpeg` |
+| "unknown profile" / "could not be read" (exit 2) | Set `defaults.profile` to one of the listed names, or fix or remove the saved profile file named in the error |
 | Wrong encoder selected | Check hardware toggle in Config screen (`C`) |
 | Slow performance | Press `]` to add workers, or enable hardware encoding |
 

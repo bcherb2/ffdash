@@ -35,12 +35,22 @@ max_workers = 1
 |--------|---------|-------------|
 | `autostart` | `false` | Start encoding immediately after scanning |
 | `scan_on_launch` | `true` | Scan directory when TUI opens |
-| `profile` | `"1080p Shrinker"` | Default profile (built-in or custom saved profile) |
+| `profile` | `"1080p Shrinker"` | Default profile (built-in or custom saved profile; see [Profile Names](#profile-names)) |
 | `max_workers` | `1` | Parallel encode jobs (higher = more CPU/RAM) |
 | `filename_pattern` | `"{basename}"` | Output filename template (supports `{basename}`, `{profile}`, `{ext}`) |
-| `overwrite` | `false` | Overwrite existing output files |
+| `overwrite` | `false` | Overwrite existing output files. When `false`, an output file that appears while a job is encoding is never replaced; the job fails instead |
 | `use_hardware_encoding` | `false` | Enable hardware encoding (VAAPI/QSV/NVENC) |
 | `auto_bit_depth` | `true` | Auto-select pixel format from source (p010 for 10-bit, nv12 for 8-bit) |
+
+### Profile Names
+
+`profile` is resolved in this order:
+
+1. A saved profile in `~/.config/ffdash/profiles/` (`%APPDATA%\ffdash\profiles\` on Windows). Saved names match case-insensitively and take precedence over built-ins.
+2. A built-in profile: `1080p Shrinker`, `Daily Driver`, `Efficient 4K`, `1080p Film`, `4K Film`.
+3. An internal short name: `av1-svt`, `av1-qsv`, `av1-nvenc`, `av1-vaapi`, `vp9-good`, `vp9-best`.
+
+`ffdash scan`, `dry-run` and `encode-one` exit with code 2 and list every valid name if the profile is unknown, or if its saved profile file exists but cannot be read (corrupt JSON, permissions, broken symlink). They never fall back to a different profile.
 
 ## Additional FFmpeg Arguments
 
@@ -82,7 +92,7 @@ These settings are available in the TUI Config screen:
 
 ### Advanced Settings (Config File Only)
 
-These settings are not exposed in the TUI. Edit `~/.config/ffdash/profiles/*.toml` to customize:
+These settings are not exposed in the TUI. Edit `~/.config/ffdash/profiles/*.json` to customize:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
