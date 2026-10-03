@@ -81,6 +81,9 @@ pub enum Commands {
         /// Stop after starting N jobs
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
         limit: Option<u64>,
+
+        #[command(flatten)]
+        hooks: HookArgs,
     },
 
     /// Show config status and location, or create default config if missing
@@ -176,6 +179,36 @@ pub struct JobArgs {
     /// Machine-readable output: one JSON object per line on stdout
     #[arg(long)]
     pub json: bool,
+}
+
+/// A hook command: an argv split with shell-like quoting (never run by a shell).
+#[derive(Clone, Debug)]
+pub struct HookCmd(pub Vec<String>);
+
+fn parse_hook(s: &str) -> Result<HookCmd, String> {
+    match shlex::split(s) {
+        Some(argv) if !argv.is_empty() => Ok(HookCmd(argv)),
+        Some(_) => Err("empty command".to_string()),
+        None => Err("unbalanced quotes".to_string()),
+    }
+}
+
+/// Commands run after events of an `encode` run, with the event's JSON line
+/// on stdin. Failures are logged and never change the exit code.
+#[derive(clap::Args, Clone, Debug)]
+pub struct HookArgs {
+    /// Run CMD after each job finishes (stdin: the job_finished line)
+    #[arg(long, value_name = "CMD", value_parser = parse_hook)]
+    pub on_job_done: Option<HookCmd>,
+
+    /// Run CMD when the run ends with exit 0, 1 or 3 (stdin: the run_finished line)
+    #[arg(long, value_name = "CMD", value_parser = parse_hook)]
+    pub on_queue_drained: Option<HookCmd>,
+
+    /// Kill a hook still running after SECS seconds
+    #[arg(long, value_name = "SECS", default_value_t = 60,
+          value_parser = clap::value_parser!(u64).range(1..=3600))]
+    pub hook_timeout: u64,
 }
 
 pub fn parse() -> Cli {

@@ -60,3 +60,7 @@ mod cli_encode;
 #[cfg(unix)]
 #[path = "integration/cli_lock.rs"]
 mod cli_lock;
+
+#[cfg(unix)]
+#[path = "integration/cli_hooks.rs"]
+mod cli_hooks;

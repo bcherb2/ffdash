@@ -1,11 +1,12 @@
 //! `ffdash encode` / `encode-one`: a sequential headless run over the Pending
 //! jobs of one tree, reporting through an NDJSON event stream (`--json`).
 //!
-//! Every event is built in both modes (hooks consume the exact line); only
-//! `--json` prints them. Continue-through-failures is the only policy.
+//! Every event is built in both modes (hooks get the exact line on stdin);
+//! only `--json` prints them. Hooks run synchronously. Continue-through-failures is the only policy.
 
 use crate::app::{JobPlan, init_logging, job_root, plan_jobs, resolve_plan};
 use crate::cli::JobArgs;
+use crate::hooks::{self, Hooks};
 use crate::{exit_code, output};
 use ffdash::engine::core::log::{self, JobScope};
 use ffdash::engine::core::run_lock::{self, LockError, RunLock};
@@ -183,8 +184,16 @@ struct Tally {
 }
 
 impl Tally {
-    fn finish(&self, events: &mut Events, exit_code: i32, started: Instant, error: Option<String>) {
-        events.emit(Event::RunFinished {
+    /// Emit `run_finished`; on exits 0/1/3 also run the drained hook.
+    fn finish(
+        &self,
+        events: &mut Events,
+        hooks: &Hooks,
+        exit_code: i32,
+        started: Instant,
+        error: Option<String>,
+    ) {
+        let line = events.emit(Event::RunFinished {
             done: self.done,
             failed: self.failed,
             cancelled: self.cancelled,
@@ -194,6 +203,13 @@ impl Tally {
             elapsed_s: started.elapsed().as_secs_f64(),
             error,
         });
+        let drained = matches!(
+            exit_code,
+            exit_code::SUCCESS | exit_code::FAILURE | exit_code::NOTHING_TO_DO
+        );
+        if let (true, Some(argv), Some(line)) = (drained, &hooks.on_queue_drained, line) {
+            hooks::run(argv, "run_finished", line.as_bytes(), hooks.timeout);
+        }
     }
 }
 
@@ -256,7 +272,7 @@ fn sweep(root: &Path, plan: &JobPlan) -> Vec<String> {
 }
 
 /// Run the batch and return the process exit code.
-pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
+pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>, hooks: &Hooks) -> i32 {
     // Children are killed by the handler; we exit 128+sig once the encode unwinds.
     if let Err(e) = engine::signals::install(|_| {}) {
         eprintln!("Warning: could not install signal handler: {}", e);
@@ -275,7 +291,7 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
 
     if let Err(e) = init_logging(log_dir) {
         eprintln!("Error: {}", e);
-        tally.finish(&mut events, exit_code::FAILURE, started, Some(e));
+        tally.finish(&mut events, hooks, exit_code::FAILURE, started, Some(e));
         return exit_code::FAILURE;
     }
 
@@ -283,7 +299,7 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
     let _lock = match take_lock(&root, &plan) {
         Ok(lock) => lock,
         Err((code, error)) => {
-            tally.finish(&mut events, code, started, Some(error));
+            tally.finish(&mut events, hooks, code, started, Some(error));
             return code;
         }
     };
@@ -295,6 +311,7 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
             eprintln!("Error scanning directory: {:#}", e);
             tally.finish(
                 &mut events,
+                hooks,
                 exit_code::FAILURE,
                 started,
                 Some(format!("{:#}", e)),
@@ -339,7 +356,7 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
                 jobs.len()
             );
         }
-        tally.finish(&mut events, exit_code::NOTHING_TO_DO, started, None);
+        tally.finish(&mut events, hooks, exit_code::NOTHING_TO_DO, started, None);
         return exit_code::NOTHING_TO_DO;
     }
 
@@ -351,7 +368,15 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
             break;
         }
         tally.not_started -= 1;
-        match run_job(&mut jobs[idx], i + 1, of, &plan, args.json, &mut events) {
+        match run_job(
+            &mut jobs[idx],
+            i + 1,
+            of,
+            &plan,
+            args.json,
+            &mut events,
+            hooks,
+        ) {
             Outcome::Done => tally.done += 1,
             Outcome::Failed => tally.failed += 1,
             Outcome::Cancelled => tally.cancelled += 1,
@@ -363,7 +388,7 @@ pub fn run(args: &JobArgs, limit: Option<u64>, log_dir: Option<&Path>) -> i32 {
         eprintln!("Interrupted by signal {}", sig);
     }
     let code = final_exit(tally.failed, signal);
-    tally.finish(&mut events, code, started, None);
+    tally.finish(&mut events, hooks, code, started, None);
     code
 }
 
@@ -380,6 +405,7 @@ fn run_job(
     plan: &JobPlan,
     json: bool,
     events: &mut Events,
+    hooks: &Hooks,
 ) -> Outcome {
     let job_id = job.id.to_string();
     events.emit(Event::JobStarted {
@@ -451,7 +477,7 @@ fn run_job(
             )
         }
     };
-    events.emit(Event::JobFinished {
+    let line = events.emit(Event::JobFinished {
         job_id,
         input: lossy(&job.input_path),
         output: lossy(&job.output_path),
@@ -469,6 +495,9 @@ fn run_job(
         },
         log: log_path.as_deref().map(lossy),
     });
+    if let (Some(argv), Some(line)) = (&hooks.on_job_done, line) {
+        hooks::run(argv, "job_finished", line.as_bytes(), hooks.timeout);
+    }
     outcome
 }
 

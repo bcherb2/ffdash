@@ -1,5 +1,5 @@
 use crate::cli::{Cli, Commands, JobArgs};
-use crate::{encode_cmd, exit_code, output};
+use crate::{encode_cmd, exit_code, hooks, output};
 use ffdash::{config, engine, ui};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -151,8 +151,26 @@ pub fn run(cli: Cli) {
             Commands::Probe { file } => handle_probe(file),
             Commands::Scan { job } => handle_scan(&job),
             Commands::DryRun { job } => handle_dry_run(&job),
-            Commands::EncodeOne { job } => process::exit(encode_cmd::run(&job, Some(1), log_dir)),
-            Commands::Encode { job, limit } => process::exit(encode_cmd::run(&job, limit, log_dir)),
+            Commands::EncodeOne { job } => process::exit(encode_cmd::run(
+                &job,
+                Some(1),
+                log_dir,
+                &hooks::Hooks::default(),
+            )),
+            Commands::Encode {
+                job,
+                limit,
+                hooks: hook_args,
+            } => process::exit(encode_cmd::run(
+                &job,
+                limit,
+                log_dir,
+                &hooks::Hooks {
+                    on_job_done: hook_args.on_job_done.map(|h| h.0),
+                    on_queue_drained: hook_args.on_queue_drained.map(|h| h.0),
+                    timeout: std::time::Duration::from_secs(hook_args.hook_timeout),
+                },
+            )),
             Commands::InitConfig => handle_init_config(),
             #[cfg(feature = "dev-tools")]
             Commands::SmokeTest {
