@@ -21,8 +21,9 @@ pub use ffmpeg_cmd::{
     validate_vaapi_config,
 };
 pub use ffmpeg_info::{
-    InputInfo, ffmpeg_version, ffprobe_version, parse_ffprobe_duration, parse_ffprobe_input_info,
-    paths_are_same_file, probe_duration, probe_input_info, vmaf_filter_available,
+    InputInfo, StreamInfo, ffmpeg_version, ffprobe_version, parse_ffprobe_duration,
+    parse_ffprobe_input_info, paths_are_same_file, probe_duration, probe_input_info,
+    vmaf_filter_available,
 };
 pub use hw_config::HwEncodingConfig;
 pub use log::write_debug_log;

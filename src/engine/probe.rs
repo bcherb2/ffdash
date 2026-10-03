@@ -124,7 +124,7 @@ pub fn probe_input_info(input_path: &Path) -> Result<InputInfo, String> {
 }
 
 /// Parse a fraction string like "30000/1001" to f64
-fn parse_fraction(s: &str) -> Option<f64> {
+pub(crate) fn parse_fraction(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.split('/').collect();
     if parts.len() != 2 {
         return None;

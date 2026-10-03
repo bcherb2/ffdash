@@ -1,0 +1,52 @@
+---
+source: src/engine/core/ffmpeg_info.rs
+expression: info
+---
+{
+  "duration_s": 60.06,
+  "size_bytes": 15000000,
+  "bitrate_bps": 1998001,
+  "format_name": "matroska,webm",
+  "video_codec": "h264",
+  "width": 1920,
+  "height": 1080,
+  "fps": 29.97002997002997,
+  "pix_fmt": "yuv420p",
+  "bit_depth": 8,
+  "color_transfer": "bt709",
+  "hdr": false,
+  "streams": [
+    {
+      "index": 0,
+      "kind": "video",
+      "codec": "mjpeg",
+      "language": null,
+      "channels": null,
+      "attached_pic": true
+    },
+    {
+      "index": 1,
+      "kind": "video",
+      "codec": "h264",
+      "language": null,
+      "channels": null,
+      "attached_pic": false
+    },
+    {
+      "index": 2,
+      "kind": "audio",
+      "codec": "aac",
+      "language": "eng",
+      "channels": 2,
+      "attached_pic": false
+    },
+    {
+      "index": 3,
+      "kind": "subtitle",
+      "codec": "subrip",
+      "language": "fre",
+      "channels": null,
+      "attached_pic": false
+    }
+  ]
+}

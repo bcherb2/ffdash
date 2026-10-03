@@ -148,7 +148,7 @@ pub fn run(cli: Cli) {
         match command {
             Commands::CheckFfmpeg => handle_check_ffmpeg(),
             Commands::CheckVaapi { test_encode } => handle_check_vaapi(test_encode),
-            Commands::Probe { file } => handle_probe(file),
+            Commands::Probe { file, json } => handle_probe(file, json),
             Commands::Scan { job } => handle_scan(&job),
             Commands::DryRun { job } => handle_dry_run(&job),
             Commands::EncodeOne { job } => process::exit(encode_cmd::run(
@@ -171,7 +171,7 @@ pub fn run(cli: Cli) {
                     timeout: std::time::Duration::from_secs(hook_args.hook_timeout),
                 },
             )),
-            Commands::InitConfig => handle_init_config(),
+            Commands::InitConfig { json } => handle_init_config(json),
             #[cfg(feature = "dev-tools")]
             Commands::SmokeTest {
                 profiles,
@@ -393,7 +393,26 @@ fn vaapi_test_encode_args(
     args
 }
 
-fn handle_probe(file: std::path::PathBuf) {
+fn handle_probe(file: std::path::PathBuf, json: bool) {
+    if json {
+        #[derive(serde::Serialize)]
+        struct ProbeView<'a> {
+            file: String,
+            #[serde(flatten)]
+            info: &'a engine::InputInfo,
+        }
+        match engine::probe_input_info(&file) {
+            Ok(info) => output::emit(&ProbeView {
+                file: file.to_string_lossy().into_owned(),
+                info: &info,
+            }),
+            Err(e) => {
+                eprintln!("Error: {:#}", e);
+                process::exit(exit_code::FAILURE);
+            }
+        }
+        return;
+    }
     match engine::probe_duration(&file) {
         Ok(duration) => {
             println!("Duration: {:.2} seconds", duration);
@@ -623,30 +642,55 @@ fn handle_dry_run(args: &JobArgs) {
     }
 }
 
-fn handle_init_config() {
-    match config::Config::load() {
+fn handle_init_config(json: bool) {
+    // `load` itself writes a default when the file is missing.
+    let existed = config::Config::exists();
+    let (cfg, created) = match config::Config::load() {
         Ok(cfg) => {
-            match config::Config::config_path() {
-                Ok(path) => println!("Config loaded successfully from {}", path.display()),
-                Err(e) => println!("Config loaded, but config path unknown: {:#}", e),
+            if !json {
+                match config::Config::config_path() {
+                    Ok(path) => println!("Config loaded successfully from {}", path.display()),
+                    Err(e) => println!("Config loaded, but config path unknown: {:#}", e),
+                }
+                println!("{:#?}", cfg);
             }
-            println!("{:#?}", cfg);
+            let created = !existed && config::Config::exists();
+            (cfg, created)
         }
         Err(e) => {
-            println!("Config missing or invalid: {:#}", e);
-            println!("Creating default config...");
+            if !json {
+                println!("Config missing or invalid: {:#}", e);
+                println!("Creating default config...");
+            }
 
             let cfg = config::Config::default();
             if let Err(err) = cfg.save() {
                 eprintln!("Failed to save default config: {:#}", err);
                 process::exit(1);
-            } else {
+            } else if !json {
                 match config::Config::config_path() {
                     Ok(path) => println!("Default config saved to {}", path.display()),
                     Err(e) => println!("Default config saved (path unknown): {:#}", e),
                 }
             }
+            (cfg, true)
         }
+    };
+
+    if json {
+        #[derive(serde::Serialize)]
+        struct InitConfigView<'a> {
+            path: Option<String>,
+            created: bool,
+            config: &'a config::Config,
+        }
+        output::emit(&InitConfigView {
+            path: config::Config::config_path()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned()),
+            created,
+            config: &cfg,
+        });
     }
 }
 

@@ -64,3 +64,7 @@ mod cli_lock;
 #[cfg(unix)]
 #[path = "integration/cli_hooks.rs"]
 mod cli_hooks;
+
+#[cfg(unix)]
+#[path = "integration/cli_probe.rs"]
+mod cli_probe;

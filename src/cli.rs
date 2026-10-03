@@ -49,10 +49,14 @@ pub enum Commands {
         test_encode: bool,
     },
 
-    /// Probe a video file to get its duration
+    /// Probe a video file to get its duration (--json: full stream info)
     Probe {
         /// Path to the video file
         file: PathBuf,
+
+        /// One JSON object: duration, size, bitrate, codec, geometry, fps, HDR, streams
+        #[arg(long)]
+        json: bool,
     },
 
     /// Scan directory and show jobs without encoding
@@ -87,7 +91,11 @@ pub enum Commands {
     },
 
     /// Show config status and location, or create default config if missing
-    InitConfig,
+    InitConfig {
+        /// One JSON object: {path, created, config}
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Run minimal encode/dry-run checks for selected profiles
     #[cfg(feature = "dev-tools")]
