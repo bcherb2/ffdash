@@ -1,6 +1,6 @@
 use ffdash::engine::core::{
     Profile, VideoJob, build_av1_nvenc_cmd, build_av1_qsv_cmd, build_av1_software_cmd,
-    build_av1_vaapi_cmd, build_ffmpeg_cmds_with_profile, build_software_cmd,
+    build_av1_vaapi_cmd, build_ffmpeg_cmds_with_profile, build_software_cmd, derive_output_path,
 };
 use insta::assert_snapshot;
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ fn snapshot_vp9_commands() {
     let profile_best = Profile::get("vp9-best");
     let mut job_best = mk_job("webm");
     job_best.profile = "vp9-best".to_string();
-    let cmds = build_ffmpeg_cmds_with_profile(&job_best, None, Some(&profile_best));
+    let cmds = build_ffmpeg_cmds_with_profile(&job_best, None, &profile_best);
     let joined = cmds.iter().map(to_string).collect::<Vec<_>>().join("\n");
     assert_snapshot!("vp9_best_two_pass", joined);
 }
@@ -127,4 +127,32 @@ fn snapshot_av1_qsv_hdr10() {
     let job = mk_job("mkv");
     let cmd = build_av1_qsv_cmd(&job, &profile);
     assert_snapshot!("av1_qsv_hdr10", to_string(&cmd));
+}
+
+/// Command for a user-facing builtin, resolved by name exactly as the CLI does
+/// (against an empty profiles dir) and routed to the builder for the profile's
+/// declared encoder so the snapshot does not depend on local GPU availability.
+fn builtin_cmd(name: &str) -> String {
+    let profiles_dir = tempfile::TempDir::new().unwrap();
+    let profile = Profile::resolve_in(profiles_dir.path(), name).unwrap();
+    let input = PathBuf::from("/tmp/input.avi");
+    let output = derive_output_path(&input, &profile, None, None, None);
+    let mut job = VideoJob::new(input, output, name.to_string());
+    job.id = Uuid::nil();
+    job.overwrite = true;
+    let cmd = match profile.video_codec.as_str() {
+        "libsvtav1" => build_av1_software_cmd(&job, &profile),
+        "av1_qsv" => build_av1_qsv_cmd(&job, &profile),
+        other => panic!("{name}: no snapshot builder for encoder {other}"),
+    };
+    to_string(&cmd)
+}
+
+#[test]
+fn snapshot_builtin_profiles() {
+    assert_snapshot!("builtin_1080p_shrinker", builtin_cmd("1080p Shrinker"));
+    assert_snapshot!("builtin_daily_driver", builtin_cmd("Daily Driver"));
+    assert_snapshot!("builtin_efficient_4k", builtin_cmd("Efficient 4K"));
+    assert_snapshot!("builtin_1080p_film", builtin_cmd("1080p Film"));
+    assert_snapshot!("builtin_4k_film", builtin_cmd("4K Film"));
 }

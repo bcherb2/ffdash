@@ -321,7 +321,7 @@ pub fn build_software_cmd_for_test(profile: &Profile) -> String {
     );
 
     // Call actual build function with hw_config=None for software encoding
-    let cmd = build_ffmpeg_cmd_with_profile(&job, None, Some(profile));
+    let cmd = build_ffmpeg_cmd_with_profile(&job, None, profile);
     cmd_to_string(&cmd)
 }
 

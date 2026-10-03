@@ -1,0 +1,5 @@
+---
+source: tests/snapshot_commands.rs
+expression: "builtin_cmd(\"Efficient 4K\")"
+---
+ffmpeg -analyzeduration 200M -probesize 200M -init_hw_device qsv=qs:/dev/dri/renderD128 -hwaccel qsv -hwaccel_output_format qsv -filter_hw_device qs -i /tmp/input.avi -progress - -nostats -vf vpp_qsv=detail=30 -c:v av1_qsv -rc_mode cqp -q:v 125 -preset veryslow -low_power 1 -b_strategy 0 -bf 0 -look_ahead 1 -look_ahead_depth 40 -tile_cols 2 -tile_rows 2 -g:v 240 -map 0:v:0? -map 0:a:0? -c:a:0 aac -b:a:0 128k -map_metadata 0 -map_chapters 0 -y /tmp/input.mp4

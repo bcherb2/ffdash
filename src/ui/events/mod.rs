@@ -43,10 +43,12 @@ struct ScanConfig {
 
 fn spawn_scan_thread(config: ScanConfig, tx: mpsc::Sender<UiEvent>) {
     thread::spawn(move || {
+        let profile = crate::engine::Profile::get(&config.profile);
         let result = crate::engine::scan_streaming(&config.root, |path| {
             let job = crate::engine::build_job_from_path(
                 path,
                 &config.profile,
+                &profile,
                 config.overwrite,
                 config.custom_output_dir.as_deref(),
                 config.custom_pattern.as_deref(),

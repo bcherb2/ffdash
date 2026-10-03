@@ -36,3 +36,7 @@ mod dropdown_roundtrip;
 
 #[path = "integration/av1_commands.rs"]
 mod av1_commands;
+
+#[cfg(unix)]
+#[path = "integration/cli_blackbox.rs"]
+mod cli_blackbox;

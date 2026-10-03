@@ -2,10 +2,25 @@ use crate::cli::{Cli, Commands};
 use ffdash::{config, engine, ui};
 use std::process;
 
+mod exit_code {
+    pub const PROFILE_ERROR: i32 = 2;
+}
+
 fn default_profile_name() -> String {
     config::Config::load()
         .map(|c| c.defaults.profile)
         .unwrap_or_else(|_| "1080p Shrinker".to_string())
+}
+
+/// Resolve the configured profile strictly, or report and exit 2.
+fn require_profile(name: &str) -> engine::core::Profile {
+    match engine::core::Profile::resolve(name) {
+        Ok(profile) => profile,
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            process::exit(exit_code::PROFILE_ERROR);
+        }
+    }
 }
 
 pub fn run(cli: Cli) {
@@ -209,16 +224,18 @@ fn handle_scan(directory: Option<std::path::PathBuf>, overwrite: bool) {
 
     // Load config for skip_vp9_av1 setting
     let cfg = config::Config::load().unwrap_or_default();
+    let profile_name = default_profile_name();
+    let profile = require_profile(&profile_name);
 
     match engine::scan(&dir) {
         Ok(files) => {
-            let profile = default_profile_name();
             let custom_output_dir: Option<&str> = None;
             let custom_pattern: Option<&str> = None;
             let custom_container: Option<&str> = None;
 
             let jobs = engine::build_job_queue(
                 files,
+                &profile_name,
                 &profile,
                 overwrite,
                 custom_output_dir,
@@ -382,30 +399,7 @@ fn handle_validate_profile(profiles: Vec<String>, format: crate::cli::Validation
 
 #[cfg(feature = "dev-tools")]
 fn load_profile_for_validation(name: &str) -> anyhow::Result<engine::core::Profile> {
-    use anyhow::anyhow;
-
-    // Check built-in user-facing names first
-    if engine::core::Profile::builtin_names()
-        .iter()
-        .any(|p| p == name)
-    {
-        return Ok(engine::core::Profile::get_builtin(name)
-            .unwrap_or_else(|| engine::core::Profile::get("vp9-good")));
-    }
-
-    // Try internal short names
-    if let Ok(profile) = std::panic::catch_unwind(|| engine::core::Profile::get(name)) {
-        return Ok(profile);
-    }
-
-    // Try loading from saved profiles directory
-    if let Ok(dir) = engine::core::Profile::profiles_dir() {
-        if let Ok(profile) = engine::core::Profile::load(&dir, name) {
-            return Ok(profile);
-        }
-    }
-
-    Err(anyhow!("Profile '{}' not found", name))
+    Ok(engine::core::Profile::resolve(name)?)
 }
 
 fn handle_dry_run(directory: Option<std::path::PathBuf>, overwrite: bool) {
@@ -416,16 +410,18 @@ fn handle_dry_run(directory: Option<std::path::PathBuf>, overwrite: bool) {
 
     // Load config for skip_vp9_av1 setting
     let cfg = config::Config::load().unwrap_or_default();
+    let profile_name = default_profile_name();
+    let profile = require_profile(&profile_name);
 
     match engine::scan(&dir) {
         Ok(files) => {
-            let profile = default_profile_name();
             let custom_output_dir: Option<&str> = None;
             let custom_pattern: Option<&str> = None;
             let custom_container: Option<&str> = None;
 
             let jobs = engine::build_job_queue(
                 files,
+                &profile_name,
                 &profile,
                 overwrite,
                 custom_output_dir,
@@ -434,8 +430,9 @@ fn handle_dry_run(directory: Option<std::path::PathBuf>, overwrite: bool) {
                 cfg.defaults.skip_vp9_av1,
             );
             for job in &jobs {
-                let cmd = engine::build_ffmpeg_cmd(job, None);
-                println!("{:?}", cmd);
+                for cmd in engine::build_ffmpeg_cmds_with_profile(job, None, &profile) {
+                    println!("{:?}", cmd);
+                }
             }
         }
         Err(e) => {
@@ -452,6 +449,8 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
 
     // Load config for skip_vp9_av1 setting
     let cfg = config::Config::load().unwrap_or_default();
+    let profile_name = default_profile_name();
+    let profile = require_profile(&profile_name);
 
     match engine::scan(&dir) {
         Ok(files) => {
@@ -460,7 +459,6 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
                 process::exit(0);
             }
 
-            let profile_name = default_profile_name();
             let custom_output_dir: Option<&str> = None;
             let custom_pattern: Option<&str> = None;
             let custom_container: Option<&str> = None;
@@ -468,6 +466,7 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
             let mut jobs = engine::build_job_queue(
                 files,
                 &profile_name,
+                &profile,
                 overwrite,
                 custom_output_dir,
                 custom_pattern,

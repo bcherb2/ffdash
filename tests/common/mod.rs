@@ -1,4 +1,5 @@
 pub mod assertions;
+pub mod cli;
 pub mod ffmpeg_runner;
 pub mod helpers;
 pub mod parameter_docs;

@@ -483,7 +483,7 @@ fn e2e_test_failed_encode_returns_error() {
     let mut job = VideoJob::new(
         nonexistent_input.clone(),
         output.clone(),
-        "test".to_string(),
+        "vp9-good".to_string(),
     );
 
     // Try to encode
@@ -526,7 +526,7 @@ fn e2e_test_creates_output_directory() {
         "Test setup error: directory should not exist"
     );
 
-    let mut job = VideoJob::new(input.clone(), output.clone(), "test".to_string());
+    let mut job = VideoJob::new(input.clone(), output.clone(), "vp9-good".to_string());
 
     // Encode should succeed and create the directory
     let result = encode_job_with_callback(&mut job, true, None, |_, _| {});
@@ -563,7 +563,11 @@ fn e2e_test_overwrite_input_equals_output_succeeds() {
     let input_webm = temp_dir.path().join("test_inplace.webm");
     std::fs::copy(&video, &input_webm).expect("copy to .webm");
 
-    let mut job = VideoJob::new(input_webm.clone(), input_webm.clone(), "test".to_string());
+    let mut job = VideoJob::new(
+        input_webm.clone(),
+        input_webm.clone(),
+        "vp9-good".to_string(),
+    );
     job.overwrite = true;
 
     let result = encode_job_with_callback(&mut job, true, None, |_, _| {});
@@ -598,7 +602,11 @@ fn e2e_test_no_overwrite_input_equals_output_fails() {
     let input_webm = temp_dir.path().join("test_guard.webm");
     std::fs::copy(&video, &input_webm).expect("copy to .webm");
 
-    let mut job = VideoJob::new(input_webm.clone(), input_webm.clone(), "test".to_string());
+    let mut job = VideoJob::new(
+        input_webm.clone(),
+        input_webm.clone(),
+        "vp9-good".to_string(),
+    );
     job.overwrite = false;
 
     let result = encode_job_with_callback(&mut job, true, None, |_, _| {});
@@ -641,7 +649,7 @@ fn e2e_test_temp_file_protects_existing_output_on_failure() {
 
     // Encode from a nonexistent input — this will fail
     let nonexistent = PathBuf::from("/nonexistent/video.mp4");
-    let mut job = VideoJob::new(nonexistent, output.clone(), "test".to_string());
+    let mut job = VideoJob::new(nonexistent, output.clone(), "vp9-good".to_string());
     job.overwrite = true;
 
     let _ = encode_job_with_callback(&mut job, true, None, |_, _| {});
@@ -670,7 +678,7 @@ fn e2e_test_temp_file_cleanup_on_failure() {
     let output = temp_dir.path().join("output_cleanup_test.webm");
 
     let nonexistent = PathBuf::from("/nonexistent/video.mp4");
-    let mut job = VideoJob::new(nonexistent, output.clone(), "test".to_string());
+    let mut job = VideoJob::new(nonexistent, output.clone(), "vp9-good".to_string());
     job.overwrite = true;
 
     let _ = encode_job_with_callback(&mut job, true, None, |_, _| {});
@@ -700,7 +708,7 @@ fn e2e_test_invalid_encode_returns_error() {
     let input = create_test_video(&temp_dir);
     let output = temp_dir.path().join("output_invalid.webm");
 
-    let mut job = VideoJob::new(input.clone(), output.clone(), "test".to_string());
+    let mut job = VideoJob::new(input.clone(), output.clone(), "vp9-good".to_string());
 
     // Create a profile with invalid settings that will cause FFmpeg to fail
     let mut profile = Profile::get_builtin("1080p Shrinker").unwrap();

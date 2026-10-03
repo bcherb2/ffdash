@@ -180,6 +180,7 @@ mod tests {
         let jobs_no_overwrite = build_job_queue(
             input_files.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             false,
             None,
             None,
@@ -212,6 +213,7 @@ mod tests {
         let jobs_with_overwrite = build_job_queue(
             input_files.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             true,
             None,
             None,
@@ -270,6 +272,7 @@ mod tests {
         let prev_jobs = build_job_queue(
             input_files.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             false,
             None,
             None,
@@ -297,6 +300,7 @@ mod tests {
         let fresh_jobs = build_job_queue(
             input_files.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             true,
             None,
             None,
@@ -409,6 +413,7 @@ mod tests {
         let jobs = build_job_queue(
             input_files.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             false,
             Some(output_dir_str),
             None,
@@ -437,6 +442,7 @@ mod tests {
         let jobs_after = build_job_queue(
             input_files.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             false,
             Some(output_dir_str),
             None,
@@ -874,7 +880,7 @@ mod tests {
             "vp9-good".to_string(),
         );
 
-        let cmds = build_ffmpeg_cmds_with_profile(&job, None, Some(&profile));
+        let cmds = build_ffmpeg_cmds_with_profile(&job, None, &profile);
         assert_eq!(cmds.len(), 2, "Expected pass 1 + pass 2 commands");
 
         let to_string = |cmd: &std::process::Command| {
@@ -1051,6 +1057,7 @@ mod tests {
         let job = build_job_from_path(
             input.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             false, // overwrite=false — should be skipped
             None,
             None,
@@ -1086,6 +1093,7 @@ mod tests {
         let job = build_job_from_path(
             input.clone(),
             "vp9-good",
+            &Profile::get("vp9-good"),
             true, // overwrite=true — should NOT be skipped
             None,
             None,

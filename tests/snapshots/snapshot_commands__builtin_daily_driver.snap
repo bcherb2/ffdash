@@ -1,0 +1,5 @@
+---
+source: tests/snapshot_commands.rs
+expression: "builtin_cmd(\"Daily Driver\")"
+---
+ffmpeg -i /tmp/input.avi -progress - -nostats -c:v libsvtav1 -crf 45 -preset 8 -svtav1-params tune=0:scd=1:scm=2 -pix_fmt yuv420p -g:v 240 -colorspace:v 1 -color_primaries:v 1 -color_trc:v 1 -map 0:v:0? -map 0:a:0? -c:a:0 aac -b:a:0 96k -ac:a:0 2 -map_metadata 0 -map_chapters 0 -y /tmp/input.mp4

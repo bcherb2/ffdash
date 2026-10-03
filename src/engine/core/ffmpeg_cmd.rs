@@ -1,6 +1,6 @@
 use super::ffmpeg_info::{paths_are_same_file, probe_duration};
 use super::log::write_debug_log;
-use super::profile::{Codec, HwEncodingConfig, Profile};
+use super::profile::{Codec, HwEncodingConfig, Profile, ProfileError};
 use super::types::{JobStatus, ProgressParser, VideoJob};
 use crate::engine::worker::PidRegistry;
 use crate::engine::{hardware, probe};
@@ -266,31 +266,6 @@ fn hw_config_from_profile(profile: &Profile) -> HwEncodingConfig {
         loop_filter_level: profile.hw_loop_filter_level,
         loop_filter_sharpness: profile.hw_loop_filter_sharpness,
         compression_level: profile.hw_compression_level,
-    }
-}
-
-fn resolve_profile(job: &VideoJob, profile_override: Option<&Profile>) -> Profile {
-    match profile_override {
-        Some(p) => p.clone(),
-        None => {
-            // Try loading from disk first (custom user profiles)
-            let mut loaded = false;
-            let mut profile_from_disk = None;
-
-            if let Ok(profiles_dir) = Profile::profiles_dir() {
-                if let Ok(profile) = Profile::load(&profiles_dir, &job.profile) {
-                    profile_from_disk = Some(profile);
-                    loaded = true;
-                }
-            }
-
-            // Fall back to built-in profiles if not found on disk
-            if loaded {
-                profile_from_disk.unwrap()
-            } else {
-                Profile::get(&job.profile)
-            }
-        }
     }
 }
 
@@ -1721,13 +1696,12 @@ pub fn build_av1_vaapi_cmd(job: &VideoJob, profile: &Profile) -> Command {
 
 /// Build ffmpeg command for encoding a job
 /// Returns the command but does not execute it
-/// If profile_override is provided, it will be used instead of loading by name
 pub fn build_ffmpeg_cmd_with_profile(
     job: &VideoJob,
     hw_config: Option<&HwEncodingConfig>,
-    profile_override: Option<&Profile>,
+    profile: &Profile,
 ) -> Command {
-    let mut profile = resolve_profile(job, profile_override);
+    let mut profile = profile.clone();
 
     // Synchronize legacy fields from codec configuration
     // This ensures video_codec, crf, etc. match the codec enum values
@@ -1804,9 +1778,9 @@ pub fn build_ffmpeg_cmd_with_profile(
 pub fn build_ffmpeg_cmds_with_profile(
     job: &VideoJob,
     hw_config: Option<&HwEncodingConfig>,
-    profile_override: Option<&Profile>,
+    profile: &Profile,
 ) -> Vec<Command> {
-    let mut profile = resolve_profile(job, profile_override);
+    let mut profile = profile.clone();
 
     // Synchronize legacy fields from codec configuration
     profile.sync_legacy_fields();
@@ -1831,23 +1805,28 @@ pub fn build_ffmpeg_cmds_with_profile(
         return vec![pass1, pass2];
     }
 
-    vec![build_ffmpeg_cmd_with_profile(
-        job,
-        hw_config,
-        Some(&profile),
-    )]
+    vec![build_ffmpeg_cmd_with_profile(job, hw_config, &profile)]
 }
 
-/// Build ffmpeg command for encoding a job
+/// Build ffmpeg command for encoding a job, resolving `job.profile` strictly.
 /// Returns the command but does not execute it
-pub fn build_ffmpeg_cmd(job: &VideoJob, hw_config: Option<&HwEncodingConfig>) -> Command {
-    build_ffmpeg_cmd_with_profile(job, hw_config, None)
+pub fn build_ffmpeg_cmd(
+    job: &VideoJob,
+    hw_config: Option<&HwEncodingConfig>,
+) -> Result<Command, ProfileError> {
+    let profile = Profile::resolve(&job.profile)?;
+    Ok(build_ffmpeg_cmd_with_profile(job, hw_config, &profile))
 }
 
 /// Format ffmpeg command as a shell-safe string for display
-pub fn format_ffmpeg_cmd(job: &VideoJob, hw_config: Option<&HwEncodingConfig>) -> String {
-    let cmds = build_ffmpeg_cmds_with_profile(job, hw_config, None);
-    cmds.into_iter()
+pub fn format_ffmpeg_cmd(
+    job: &VideoJob,
+    hw_config: Option<&HwEncodingConfig>,
+) -> Result<String, ProfileError> {
+    let profile = Profile::resolve(&job.profile)?;
+    let cmds = build_ffmpeg_cmds_with_profile(job, hw_config, &profile);
+    Ok(cmds
+        .into_iter()
         .map(|cmd| {
             format!(
                 "{} {}",
@@ -1866,7 +1845,7 @@ pub fn format_ffmpeg_cmd(job: &VideoJob, hw_config: Option<&HwEncodingConfig>) -
             )
         })
         .collect::<Vec<_>>()
-        .join("\n&& \\\n")
+        .join("\n&& \\\n"))
 }
 
 fn run_ffmpeg_once(
@@ -1997,6 +1976,21 @@ where
         );
     }
 
+    // Resolve the profile before touching the output path so an unknown or
+    // unreadable profile fails the job without leaving any temp state behind.
+    let base_profile = match profile_override {
+        Some(p) => p.clone(),
+        None => match Profile::resolve(&job.profile) {
+            Ok(p) => p,
+            Err(e) => {
+                job.status = JobStatus::Failed;
+                job.last_error = Some(e.to_string());
+                return Err(e.into());
+            }
+        },
+    };
+    let provided_profile = &base_profile;
+
     // Safe encoding: write to a temp file, rename on success.
     // This prevents data loss if the encode fails when overwrite=true:
     // a previously-good output at the final path is untouched.
@@ -2033,135 +2027,65 @@ where
     }
 
     // Determine effective profile (with Auto-VAMF calibration if enabled)
-    let effective_profile: Option<Profile> = if let Some(provided_profile) = profile_override {
-        // Profile was provided, check if Auto-VAMF is enabled
-        if provided_profile.vmaf_enabled {
-            // Set status to Calibrating and store target
-            job.status = JobStatus::Calibrating;
-            job.vmaf_target = Some(provided_profile.vmaf_target);
-            callback(job, &ProgressParser::new()); // Notify UI of status change
+    let effective_profile: Profile = if provided_profile.vmaf_enabled {
+        // Set status to Calibrating and store target
+        job.status = JobStatus::Calibrating;
+        job.vmaf_target = Some(provided_profile.vmaf_target);
+        callback(job, &ProgressParser::new()); // Notify UI of status change
 
-            let _ = write_debug_log("[Auto-VAMF] Calibration enabled, starting...");
+        let _ = write_debug_log("[Auto-VAMF] Calibration enabled, starting...");
 
-            // Run calibration
-            let calibrated_profile = match crate::engine::vmaf::calibrate_quality(
-                job,
-                provided_profile,
-                hw_config,
-                &mut callback,
-            ) {
-                Ok(result) => {
-                    let baseline_quality = if provided_profile.use_hardware_encoding {
-                        provided_profile.hw_global_quality
-                    } else {
-                        provided_profile.crf
-                    };
+        // Run calibration
+        let calibrated_profile = match crate::engine::vmaf::calibrate_quality(
+            job,
+            provided_profile,
+            hw_config,
+            &mut callback,
+        ) {
+            Ok(result) => {
+                let baseline_quality = if provided_profile.use_hardware_encoding {
+                    provided_profile.hw_global_quality
+                } else {
+                    provided_profile.crf
+                };
 
+                let _ = write_debug_log(&format!(
+                    "[Auto-VAMF] Calibration complete: {} → {} (VMAF: {:.2})",
+                    baseline_quality, result.quality, result.measured_vmaf
+                ));
+                if result.hit_floor {
                     let _ = write_debug_log(&format!(
-                        "[Auto-VAMF] Calibration complete: {} → {} (VMAF: {:.2})",
-                        baseline_quality, result.quality, result.measured_vmaf
+                        "[Auto-VAMF] WARNING: Target {:.1} not achievable, using quality floor",
+                        provided_profile.vmaf_target
                     ));
-                    if result.hit_floor {
-                        let _ = write_debug_log(&format!(
-                            "[Auto-VAMF] WARNING: Target {:.1} not achievable, using quality floor",
-                            provided_profile.vmaf_target
-                        ));
-                    }
-
-                    // Store calibration results in job
-                    job.vmaf_result = Some(result.measured_vmaf);
-                    job.calibrated_quality = Some(result.quality);
-
-                    // Apply calibrated quality
-                    Some(apply_calibrated_quality(provided_profile, result.quality))
                 }
-                Err(e) => {
-                    let _ = write_debug_log(&format!("[Auto-VAMF] Calibration failed: {}", e));
-                    let _ = write_debug_log("[Auto-VAMF] Falling back to baseline quality");
-                    job.vmaf_result = None;
-                    job.calibrated_quality = None;
-                    Some(provided_profile.clone())
-                }
-            };
-            // Calibration done; reset status/progress for encoding run
-            job.status = JobStatus::Running;
-            job.progress_pct = 0.0;
-            job.calibrating_total_steps = None;
-            job.calibrating_completed_steps = 0;
-            callback(job, &ProgressParser::new());
 
-            calibrated_profile
-        } else {
-            // Auto-VAMF not enabled, use profile as-is
-            Some(provided_profile.clone())
-        }
+                // Store calibration results in job
+                job.vmaf_result = Some(result.measured_vmaf);
+                job.calibrated_quality = Some(result.quality);
+
+                // Apply calibrated quality
+                apply_calibrated_quality(provided_profile, result.quality)
+            }
+            Err(e) => {
+                let _ = write_debug_log(&format!("[Auto-VAMF] Calibration failed: {}", e));
+                let _ = write_debug_log("[Auto-VAMF] Falling back to baseline quality");
+                job.vmaf_result = None;
+                job.calibrated_quality = None;
+                provided_profile.clone()
+            }
+        };
+        // Calibration done; reset status/progress for encoding run
+        job.status = JobStatus::Running;
+        job.progress_pct = 0.0;
+        job.calibrating_total_steps = None;
+        job.calibrating_completed_steps = 0;
+        callback(job, &ProgressParser::new());
+
+        calibrated_profile
     } else {
-        // No profile override, load from job.profile and check for Auto-VAMF
-        let loaded_profile = if let Ok(profiles_dir) = Profile::profiles_dir() {
-            Profile::load(&profiles_dir, &job.profile).ok()
-        } else {
-            None
-        }
-        .or_else(|| Profile::get_builtin(&job.profile))
-        .unwrap_or_else(|| Profile::get(&job.profile));
-
-        if loaded_profile.vmaf_enabled {
-            // Set status to Calibrating and store target
-            job.status = JobStatus::Calibrating;
-            job.vmaf_target = Some(loaded_profile.vmaf_target);
-            callback(job, &ProgressParser::new()); // Notify UI of status change
-
-            let _ = write_debug_log("[Auto-VAMF] Calibration enabled, starting...");
-
-            let calibrated_profile = match crate::engine::vmaf::calibrate_quality(
-                job,
-                &loaded_profile,
-                hw_config,
-                &mut callback,
-            ) {
-                Ok(result) => {
-                    let baseline_quality = if loaded_profile.use_hardware_encoding {
-                        loaded_profile.hw_global_quality
-                    } else {
-                        loaded_profile.crf
-                    };
-
-                    let _ = write_debug_log(&format!(
-                        "[Auto-VAMF] Calibration complete: {} → {} (VMAF: {:.2})",
-                        baseline_quality, result.quality, result.measured_vmaf
-                    ));
-                    if result.hit_floor {
-                        let _ = write_debug_log(&format!(
-                            "[Auto-VAMF] WARNING: Target {:.1} not achievable, using quality floor",
-                            loaded_profile.vmaf_target
-                        ));
-                    }
-
-                    // Store calibration results in job
-                    job.vmaf_result = Some(result.measured_vmaf);
-                    job.calibrated_quality = Some(result.quality);
-
-                    Some(apply_calibrated_quality(&loaded_profile, result.quality))
-                }
-                Err(e) => {
-                    let _ = write_debug_log(&format!("[Auto-VAMF] Calibration failed: {}", e));
-                    let _ = write_debug_log("[Auto-VAMF] Falling back to baseline quality");
-                    job.vmaf_result = None;
-                    job.calibrated_quality = None;
-                    Some(loaded_profile)
-                }
-            };
-            // Calibration complete (or failed); reset status/progress for encoding
-            job.status = JobStatus::Running;
-            job.progress_pct = 0.0;
-            job.calibrating_total_steps = None;
-            job.calibrating_completed_steps = 0;
-            callback(job, &ProgressParser::new());
-
-            calibrated_profile
-        } else {
-            Some(loaded_profile)
-        }
+        // Auto-VAMF not enabled, use profile as-is
+        provided_profile.clone()
     };
 
     // If we have a calibrated quality, update hw_config to use it
@@ -2176,11 +2100,8 @@ where
         hw_config.cloned()
     };
 
-    let cmds = build_ffmpeg_cmds_with_profile(
-        job,
-        effective_hw_config.as_ref(),
-        effective_profile.as_ref(),
-    );
+    let cmds =
+        build_ffmpeg_cmds_with_profile(job, effective_hw_config.as_ref(), &effective_profile);
 
     let cmd_to_string = |cmd: &Command| -> String {
         format!(
@@ -2307,9 +2228,7 @@ where
             job.progress_pct = 0.0;
             callback(job, &ProgressParser::new());
 
-            let profile_for_cmd = effective_profile
-                .as_ref()
-                .context("Effective profile missing")?;
+            let profile_for_cmd = &effective_profile;
 
             let fallback_cmd = match selected_encoder.as_str() {
                 "vp9_qsv" => {
@@ -2488,6 +2407,47 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const UNKNOWN_PROFILE: &str = "ffdash-test-no-such-profile";
+
+    #[test]
+    fn build_ffmpeg_cmd_unknown_profile_is_err() {
+        let job = VideoJob::new(
+            PathBuf::from("/tmp/in.mp4"),
+            PathBuf::from("/tmp/out.webm"),
+            UNKNOWN_PROFILE.to_string(),
+        );
+        assert!(matches!(
+            build_ffmpeg_cmd(&job, None),
+            Err(ProfileError::Unknown { .. })
+        ));
+        assert!(format_ffmpeg_cmd(&job, None).is_err());
+    }
+
+    #[test]
+    fn encode_unknown_profile_fails_before_temp_swap() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let output = dir.path().join("out.webm");
+        let mut job = VideoJob::new(
+            dir.path().join("in.mp4"),
+            output.clone(),
+            UNKNOWN_PROFILE.to_string(),
+        );
+
+        let result =
+            encode_job_with_callback_and_profile(&mut job, true, None, None, None, |_, _| {});
+
+        assert!(result.is_err());
+        assert_eq!(job.status, JobStatus::Failed);
+        assert!(job.last_error.as_deref().unwrap().contains(UNKNOWN_PROFILE));
+        assert_eq!(
+            job.output_path, output,
+            "output path must not be swapped to temp"
+        );
+        assert_eq!(job.attempts, 0, "no encode attempt should have started");
+        assert!(job.duration_s.is_none(), "no ffprobe child should have run");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn test_qsv_color_options_sdr() {

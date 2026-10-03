@@ -1,6 +1,6 @@
 use super::ffmpeg_info::{paths_are_same_file, probe_input_info};
 use super::log::write_debug_log;
-use super::profile::derive_output_path;
+use super::profile::{Profile, derive_output_path};
 use super::types::{JobStatus, VideoJob};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -56,9 +56,11 @@ pub fn scan(root: &Path) -> Result<Vec<PathBuf>> {
 /// Jobs are marked as Skipped if:
 /// - The file is already encoded in VP9/AV1 (when skip_vp9_av1 is true)
 /// - The output file already exists (unless overwrite is true)
+#[allow(clippy::too_many_arguments)]
 pub fn build_job_from_path(
     input_path: PathBuf,
-    profile: &str,
+    profile_name: &str,
+    profile: &Profile,
     overwrite: bool,
     custom_output_dir: Option<&str>,
     custom_pattern: Option<&str>,
@@ -72,7 +74,11 @@ pub fn build_job_from_path(
         custom_pattern,
         custom_container,
     );
-    let mut job = VideoJob::new(input_path.clone(), output_path.clone(), profile.to_string());
+    let mut job = VideoJob::new(
+        input_path.clone(),
+        output_path.clone(),
+        profile_name.to_string(),
+    );
 
     // Set overwrite flag
     job.overwrite = overwrite;
@@ -132,9 +138,11 @@ pub fn build_job_from_path(
     job
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_job_queue(
     files: Vec<PathBuf>,
-    profile: &str,
+    profile_name: &str,
+    profile: &Profile,
     overwrite: bool,
     custom_output_dir: Option<&str>,
     custom_pattern: Option<&str>,
@@ -146,6 +154,7 @@ pub fn build_job_queue(
         .map(|input_path| {
             build_job_from_path(
                 input_path,
+                profile_name,
                 profile,
                 overwrite,
                 custom_output_dir,

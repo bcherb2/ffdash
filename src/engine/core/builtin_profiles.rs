@@ -27,6 +27,21 @@ impl Profile {
         }
     }
 
+    /// Internal short names accepted by `get()` (anything else falls back to vp9-good).
+    pub fn internal_names() -> Vec<String> {
+        [
+            "av1-svt",
+            "av1-qsv",
+            "av1-nvenc",
+            "av1-vaapi",
+            "vp9-good",
+            "vp9-best",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
     /// List built-in profile names (user-friendly display names)
     pub fn builtin_names() -> Vec<String> {
         vec![

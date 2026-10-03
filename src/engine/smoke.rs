@@ -260,24 +260,7 @@ pub fn print_pretty(summary: &SmokeSummary) {
 }
 
 fn load_profile(name: &str) -> Result<Profile> {
-    if Profile::builtin_names().iter().any(|p| p == name) {
-        return Ok(
-            Profile::get_builtin(name).unwrap_or_else(|| Profile::get("vp9-good")), // fallback safety
-        );
-    }
-
-    // Accept internal short names like "vp9-good" or "av1-svt"
-    if let Ok(profile) = std::panic::catch_unwind(|| Profile::get(name)) {
-        return Ok(profile);
-    }
-
-    if let Ok(dir) = Profile::profiles_dir() {
-        if let Ok(profile) = Profile::load(&dir, name) {
-            return Ok(profile);
-        }
-    }
-
-    Err(anyhow!("Profile '{}' not found", name))
+    Ok(Profile::resolve(name)?)
 }
 
 fn describe_encoder(enc: &VideoEncoder) -> String {
@@ -354,7 +337,7 @@ fn run_profile(
         profile.container.as_str()
     ));
 
-    let mut cmds = build_ffmpeg_cmds_with_profile(&job, hw_cfg.as_ref(), Some(profile));
+    let mut cmds = build_ffmpeg_cmds_with_profile(&job, hw_cfg.as_ref(), profile);
     let command_text = cmds
         .iter()
         .map(stringify_command)
@@ -447,7 +430,7 @@ fn format_command_preview(profile: &Profile, max_frames: u32, validate_only: boo
     let hw_cfg = profile
         .use_hardware_encoding
         .then_some(HwEncodingConfig::default());
-    let mut cmds = build_ffmpeg_cmds_with_profile(&job, hw_cfg.as_ref(), Some(profile));
+    let mut cmds = build_ffmpeg_cmds_with_profile(&job, hw_cfg.as_ref(), profile);
     for cmd in cmds.iter_mut() {
         if !validate_only {
             cmd.arg("-frames:v").arg(max_frames.to_string());

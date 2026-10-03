@@ -255,11 +255,17 @@ pub(super) fn spawn_next_job(state: &mut AppState) {
                     None
                 };
 
-                // Get profile from enc_state if available
-                let profile = state
-                    .enc_state
-                    .as_ref()
-                    .and_then(|es| es.profile_config.clone());
+                // Get profile from enc_state if available; after a rescan there is
+                // no stored config, so build one from the current settings rather
+                // than leaving the worker to resolve the name strictly.
+                let profile = state.enc_state.as_ref().map(|es| {
+                    es.profile_config.clone().unwrap_or_else(|| {
+                        crate::engine::Profile::from_config(
+                            es.selected_profile.clone(),
+                            &state.config,
+                        )
+                    })
+                });
 
                 // Spawn worker for this job
                 if pool

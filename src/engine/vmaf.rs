@@ -545,7 +545,7 @@ pub fn build_window_encode_cmd(
     let cmd = crate::engine::build_ffmpeg_cmd_with_profile(
         &window_job,
         test_hw_config.as_ref(),
-        Some(&test_profile),
+        &test_profile,
     );
 
     // Get environment variables (preserve VAAPI driver settings)

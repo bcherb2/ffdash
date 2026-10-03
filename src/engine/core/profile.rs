@@ -4,6 +4,22 @@ use std::path::Path;
 
 use crate::engine::validate::{HardwareAvailability, validate_profile};
 
+/// Why a profile name could not be resolved by [`Profile::resolve`].
+#[derive(Debug, thiserror::Error)]
+pub enum ProfileError {
+    #[error("cannot access profiles directory: {0}")]
+    ProfilesDir(#[source] io::Error),
+    #[error("profile '{name}' exists at {} but could not be read: {source}", path.display())]
+    Unreadable {
+        name: String,
+        path: std::path::PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("unknown profile '{name}'; valid profiles: {}", valid.join(", "))]
+    Unknown { name: String, valid: Vec<String> },
+}
+
 // Re-export codec-specific configs from their dedicated modules
 pub use super::av1_config::{Av1Config, Codec};
 pub use super::hw_config::HwEncodingConfig;
@@ -788,7 +804,8 @@ impl Profile {
         };
 
         // Create directory if it doesn't exist
-        fs::create_dir_all(&profiles_path)?;
+        fs::create_dir_all(&profiles_path)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {}", profiles_path.display(), e)))?;
 
         Ok(profiles_path)
     }
@@ -922,12 +939,65 @@ impl Profile {
         Ok(())
     }
 
+    /// Resolve a profile name strictly: saved profile on disk, then built-in
+    /// display name, then internal short name. Unknown names are an error.
+    pub fn resolve(name: &str) -> Result<Self, ProfileError> {
+        let dir = Self::profiles_dir().map_err(ProfileError::ProfilesDir)?;
+        Self::resolve_in(&dir, name)
+    }
+
+    /// [`Profile::resolve`] against an explicit profiles directory.
+    ///
+    /// Only a genuinely absent file falls through to the built-ins; an entry
+    /// that exists but cannot be loaded (bad JSON, permissions, dangling
+    /// symlink) is `Unreadable`.
+    pub fn resolve_in(profiles_dir: &Path, name: &str) -> Result<Self, ProfileError> {
+        let path = Self::saved_path(profiles_dir, name);
+        match Self::load(profiles_dir, name) {
+            Ok(profile) => return Ok(profile),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(&path).is_ok() {
+                    return Err(ProfileError::Unreadable {
+                        name: name.to_string(),
+                        path,
+                        source: e,
+                    });
+                }
+            }
+            Err(source) => {
+                return Err(ProfileError::Unreadable {
+                    name: name.to_string(),
+                    path,
+                    source,
+                });
+            }
+        }
+
+        if let Some(profile) = Self::get_builtin(name) {
+            return Ok(profile);
+        }
+        if Self::internal_names().iter().any(|n| n == name) {
+            return Ok(Self::get(name));
+        }
+
+        let mut valid = Self::builtin_names();
+        valid.extend(Self::internal_names());
+        valid.extend(Self::list_saved(profiles_dir).unwrap_or_default());
+        Err(ProfileError::Unknown {
+            name: name.to_string(),
+            valid,
+        })
+    }
+
+    fn saved_path(profiles_dir: &Path, name: &str) -> std::path::PathBuf {
+        profiles_dir.join(format!("{}.json", name.to_lowercase().replace(' ', "_")))
+    }
+
     /// Load profile from JSON file
     pub fn load(profiles_dir: &Path, name: &str) -> io::Result<Self> {
         use std::fs;
 
-        let filename = format!("{}.json", name.to_lowercase().replace(' ', "_"));
-        let path = profiles_dir.join(filename);
+        let path = Self::saved_path(profiles_dir, name);
 
         let json = fs::read_to_string(path)?;
         let mut profile: Self = serde_json::from_str(&json)?;
@@ -1005,13 +1075,11 @@ impl Profile {
 /// - Just basename: `{basename}` → video.mp4 → video.webm
 pub fn derive_output_path(
     input_path: &Path,
-    profile: &str,
+    profile_obj: &Profile,
     custom_output_dir: Option<&str>,
     custom_pattern: Option<&str>,
     custom_container: Option<&str>,
 ) -> std::path::PathBuf {
-    let profile_obj = Profile::get(profile);
-
     // Use custom output directory if provided, otherwise use input file's directory
     let output_dir = if let Some(dir) = custom_output_dir {
         Path::new(dir)
@@ -1093,6 +1161,128 @@ mod tests {
             profile.video_codec.contains("av1"),
             "video_codec should be set to an AV1 encoder variant, got: {}",
             profile.video_codec
+        );
+    }
+
+    fn empty_profiles_dir() -> tempfile::TempDir {
+        tempfile::TempDir::new().unwrap()
+    }
+
+    #[test]
+    fn resolve_every_builtin_and_internal_name_to_itself() {
+        let dir = empty_profiles_dir();
+        let mut names = Profile::builtin_names();
+        names.extend(Profile::internal_names());
+        for name in names {
+            let profile = Profile::resolve_in(dir.path(), &name)
+                .unwrap_or_else(|e| panic!("{name} should resolve: {e}"));
+            assert_eq!(profile.name, name);
+        }
+    }
+
+    #[test]
+    fn resolve_unknown_lists_valid_names() {
+        let dir = empty_profiles_dir();
+        Profile {
+            name: "My Saved".to_string(),
+            ..Profile::get("vp9-good")
+        }
+        .save(dir.path())
+        .unwrap();
+
+        match Profile::resolve_in(dir.path(), "YouTube 4K") {
+            Err(ProfileError::Unknown { name, valid }) => {
+                assert_eq!(name, "YouTube 4K");
+                for expected in [
+                    "1080p Shrinker",
+                    "4K Film",
+                    "vp9-good",
+                    "av1-svt",
+                    "My Saved",
+                ] {
+                    assert!(valid.iter().any(|v| v == expected), "missing {expected}");
+                }
+            }
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_saved_profile_case_insensitively() {
+        let dir = empty_profiles_dir();
+        Profile {
+            name: "My Custom".to_string(),
+            crf: 41,
+            ..Profile::get("vp9-good")
+        }
+        .save(dir.path())
+        .unwrap();
+
+        let profile = Profile::resolve_in(dir.path(), "MY CUSTOM").unwrap();
+        assert_eq!(profile.name, "My Custom");
+        assert_eq!(profile.crf, 41);
+    }
+
+    #[test]
+    fn resolve_prefers_saved_profile_over_builtin() {
+        let dir = empty_profiles_dir();
+        Profile {
+            crf: 7,
+            ..Profile::get("vp9-good")
+        }
+        .save(dir.path())
+        .unwrap();
+        assert_ne!(Profile::get("vp9-good").crf, 7);
+
+        let profile = Profile::resolve_in(dir.path(), "vp9-good").unwrap();
+        assert_eq!(profile.crf, 7, "disk profile must shadow the builtin");
+    }
+
+    #[test]
+    fn resolve_corrupt_saved_profile_is_unreadable() {
+        let dir = empty_profiles_dir();
+        std::fs::write(dir.path().join("1080p_shrinker.json"), "{ not json").unwrap();
+
+        match Profile::resolve_in(dir.path(), "1080p Shrinker") {
+            Err(ProfileError::Unreadable { path, .. }) => {
+                assert_eq!(path, dir.path().join("1080p_shrinker.json"));
+            }
+            other => panic!("expected Unreadable, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_dangling_symlink_is_unreadable() {
+        let dir = empty_profiles_dir();
+        std::os::unix::fs::symlink(
+            dir.path().join("missing-target.json"),
+            dir.path().join("vp9-good.json"),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            Profile::resolve_in(dir.path(), "vp9-good"),
+            Err(ProfileError::Unreadable { .. })
+        ));
+    }
+
+    #[test]
+    fn derive_output_path_uses_profile_container_per_builtin() {
+        let input = Path::new("/videos/clip.avi");
+        for name in Profile::builtin_names() {
+            let profile = Profile::get_builtin(&name).unwrap();
+            let out = derive_output_path(input, &profile, None, None, None);
+            assert_eq!(
+                out.extension().and_then(|e| e.to_str()),
+                Some(profile.container.as_str()),
+                "{name}"
+            );
+        }
+        let shrinker = Profile::get_builtin("1080p Shrinker").unwrap();
+        assert_eq!(
+            derive_output_path(input, &shrinker, None, None, None),
+            Path::new("/videos/clip.mp4")
         );
     }
 
