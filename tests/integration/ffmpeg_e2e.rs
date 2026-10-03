@@ -732,3 +732,64 @@ fn e2e_test_invalid_encode_returns_error() {
         );
     }
 }
+
+// ============================================================================
+// E2E TESTS: No-clobber publication
+// ============================================================================
+
+/// A file that appears at the output path after the job was planned must
+/// survive byte-for-byte when overwrite is disabled.
+#[test]
+fn e2e_test_output_appearing_during_encode_is_not_clobbered() {
+    use ffdash::engine::{JobStatus, VideoJob, encode_job_with_callback};
+
+    require_ffmpeg!();
+
+    let temp_dir = TempDir::new().unwrap();
+    let input = create_test_video(&temp_dir);
+    let output = temp_dir.path().join("sentinel.webm");
+
+    let mut job = VideoJob::new(input, output.clone(), "vp9-good".to_string());
+    job.overwrite = false;
+    // Planned while the output was absent; it shows up before publication.
+    std::fs::write(&output, b"sentinel - do not replace").unwrap();
+
+    let result = encode_job_with_callback(&mut job, true, None, |_, _| {});
+
+    assert!(result.is_err(), "promotion over an existing file must fail");
+    assert_eq!(job.status, JobStatus::Failed);
+    assert!(
+        job.last_error
+            .as_deref()
+            .unwrap()
+            .contains("existing file not replaced")
+    );
+    assert_eq!(job.output_path, output);
+    assert_eq!(
+        std::fs::read(&output).unwrap(),
+        b"sentinel - do not replace"
+    );
+    assert!(!temp_dir.path().join(".ffdash_tmp_sentinel.webm").exists());
+}
+
+#[test]
+fn e2e_test_overwrite_true_replaces_existing_output() {
+    use ffdash::engine::{JobStatus, VideoJob, encode_job_with_callback};
+
+    require_ffmpeg!();
+
+    let temp_dir = TempDir::new().unwrap();
+    let input = create_test_video(&temp_dir);
+    let output = temp_dir.path().join("replace_me.webm");
+    std::fs::write(&output, b"old output").unwrap();
+
+    let mut job = VideoJob::new(input, output.clone(), "vp9-good".to_string());
+    job.overwrite = true;
+
+    let result = encode_job_with_callback(&mut job, true, None, |_, _| {});
+
+    assert!(result.is_ok(), "{:?}", result);
+    assert_eq!(job.status, JobStatus::Done);
+    assert_ne!(std::fs::read(&output).unwrap(), b"old output");
+    assert!(!temp_dir.path().join(".ffdash_tmp_replace_me.webm").exists());
+}

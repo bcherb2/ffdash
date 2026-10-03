@@ -2301,12 +2301,33 @@ where
     if status.success() && last_parser.is_complete && !crate::engine::signals::cancelled() {
         // Verify temp output file exists, then rename to final path
         if temp_output.exists() {
-            // Atomic rename: temp → final (same filesystem guarantees atomicity)
-            if let Err(e) = fs::rename(&temp_output, &final_output) {
-                job.output_path = final_output;
-                job.status = JobStatus::Failed;
-                job.last_error = Some(format!("Failed to rename temp output to final path: {}", e));
-                anyhow::bail!("Failed to rename temp output: {}", e);
+            // Atomic rename: temp → final (same filesystem guarantees atomicity).
+            // Without overwrite, never replace a file that appeared meanwhile.
+            let promoted = if job.overwrite {
+                fs::rename(&temp_output, &final_output)
+            } else {
+                super::fs_safe::rename_no_clobber(&temp_output, &final_output)
+            };
+            match promoted {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let _ = fs::remove_file(&temp_output);
+                    let msg = format!(
+                        "output appeared during encode and overwrite is disabled; existing file not replaced: {}",
+                        final_output.display()
+                    );
+                    job.output_path = final_output;
+                    job.status = JobStatus::Failed;
+                    job.last_error = Some(msg.clone());
+                    anyhow::bail!(msg);
+                }
+                Err(e) => {
+                    job.output_path = final_output;
+                    job.status = JobStatus::Failed;
+                    job.last_error =
+                        Some(format!("Failed to rename temp output to final path: {}", e));
+                    anyhow::bail!("Failed to rename temp output: {}", e);
+                }
             }
             job.status = JobStatus::Done;
             if !silent {

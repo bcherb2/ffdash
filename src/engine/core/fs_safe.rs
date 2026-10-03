@@ -51,6 +51,70 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Move `from` to `to` only if nothing exists at `to`. An occupied `to` of
+/// any kind (file, directory, dangling symlink) is refused with
+/// `ErrorKind::AlreadyExists` and both paths are left untouched.
+///
+/// Linux uses `renameat2(RENAME_NOREPLACE)`; where the filesystem or kernel
+/// does not support it, and on other platforms, `hard_link` + unlink is used.
+/// There is deliberately no check-then-rename fallback: if neither primitive
+/// is available the error is returned.
+pub fn rename_no_clobber(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        match renameat2_noreplace(from, to) {
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+                ) => {}
+            result => return result,
+        }
+    }
+    link_then_unlink(from, to)
+}
+
+#[cfg(target_os = "linux")]
+fn renameat2_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_path = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+    };
+    let (from_c, to_c) = (c_path(from)?, c_path(to)?);
+    // SAFETY: both pointers are valid NUL-terminated strings for the call.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from_c.as_ptr(),
+            libc::AT_FDCWD,
+            to_c.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    if let Err(e) = fs::remove_file(from) {
+        let _ = super::log::write_debug_log(&format!(
+            "[publish] {} is published but the temp link {} could not be removed: {}\n",
+            to.display(),
+            from.display(),
+            e
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_symlink(path: &Path) -> io::Result<PathBuf> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path).map_err(|e| {
@@ -132,6 +196,58 @@ mod tests {
         assert!(write_atomic(&path, b"x").is_err());
         assert!(path.is_dir());
         assert!(leftovers(dir.path()).is_empty());
+    }
+
+    /// Exercise a no-clobber move implementation against the shared contract.
+    fn check_no_clobber(rename: fn(&Path, &Path) -> io::Result<()>) {
+        let dir = TempDir::new().unwrap();
+        let from = dir.path().join(".ffdash_tmp_out.webm");
+        let to = dir.path().join("out.webm");
+
+        // Absent target: content moves.
+        fs::write(&from, b"encoded").unwrap();
+        rename(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"encoded");
+        assert!(!from.exists());
+
+        // Present target: refused, target and source untouched.
+        fs::write(&from, b"second encode").unwrap();
+        let err = rename(&from, &to).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&to).unwrap(), b"encoded");
+        assert_eq!(fs::read(&from).unwrap(), b"second encode");
+
+        // Dangling symlink target: still occupied, still refused.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("dangling.webm");
+            std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
+            let err = rename(&from, &link).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(from.exists());
+        }
+    }
+
+    #[test]
+    fn rename_no_clobber_contract() {
+        check_no_clobber(rename_no_clobber);
+    }
+
+    #[test]
+    fn link_then_unlink_contract() {
+        check_no_clobber(link_then_unlink);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn renameat2_noreplace_contract() {
+        check_no_clobber(renameat2_noreplace);
     }
 
     #[test]
