@@ -53,32 +53,20 @@ pub enum Commands {
 
     /// Scan directory and show jobs without encoding
     Scan {
-        /// Directory to scan (defaults to current directory)
-        directory: Option<PathBuf>,
-
-        /// Include files that already have output files (re-encode)
-        #[arg(long)]
-        overwrite: bool,
+        #[command(flatten)]
+        job: JobArgs,
     },
 
     /// Show ffmpeg commands without executing (dry run)
     DryRun {
-        /// Directory to scan (defaults to current directory)
-        directory: Option<PathBuf>,
-
-        /// Include files that already have output files (re-encode)
-        #[arg(long)]
-        overwrite: bool,
+        #[command(flatten)]
+        job: JobArgs,
     },
 
     /// Encode only the first pending job
     EncodeOne {
-        /// Directory to scan (defaults to current directory)
-        directory: Option<PathBuf>,
-
-        /// Include files that already have output files (re-encode)
-        #[arg(long)]
-        overwrite: bool,
+        #[command(flatten)]
+        job: JobArgs,
     },
 
     /// Show config status and location, or create default config if missing
@@ -123,6 +111,53 @@ pub enum Commands {
         #[arg(long, value_enum, default_value_t = ValidationFormat::Pretty)]
         format: ValidationFormat,
     },
+}
+
+/// Job selection and output policy shared by `scan`, `dry-run` and the encoders.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct JobArgs {
+    /// Directory (or single file) to scan (defaults to current directory)
+    pub directory: Option<PathBuf>,
+
+    /// Include files that already have output files (re-encode)
+    #[arg(long)]
+    pub overwrite: bool,
+
+    /// Profile name (overrides FFDASH_PROFILE and the config default)
+    #[arg(long, value_name = "NAME", conflicts_with = "profile_file")]
+    pub profile: Option<String>,
+
+    /// Load the profile from a JSON file instead of by name
+    #[arg(long, value_name = "FILE")]
+    pub profile_file: Option<PathBuf>,
+
+    /// Write outputs to DIR instead of next to each input
+    #[arg(long, value_name = "DIR")]
+    pub output_dir: Option<PathBuf>,
+
+    /// Output filename pattern: {basename}, {filename}, {profile}, {ext}
+    #[arg(long, value_name = "PATTERN")]
+    pub filename_pattern: Option<String>,
+
+    /// Output container (overrides the profile's)
+    #[arg(long, value_parser = ["webm", "mp4", "mkv", "avi"])]
+    pub container: Option<String>,
+
+    /// Use hardware encoding (overrides the profile)
+    #[arg(long, conflicts_with = "no_hw")]
+    pub hw: bool,
+
+    /// Use software encoding (overrides the profile)
+    #[arg(long, conflicts_with = "hw")]
+    pub no_hw: bool,
+
+    /// Skip inputs already encoded as VP9/AV1 (overrides config)
+    #[arg(long, conflicts_with = "no_skip_vp9_av1")]
+    pub skip_vp9_av1: bool,
+
+    /// Do not skip inputs already encoded as VP9/AV1 (overrides config)
+    #[arg(long, conflicts_with = "skip_vp9_av1")]
+    pub no_skip_vp9_av1: bool,
 }
 
 pub fn parse() -> Cli {

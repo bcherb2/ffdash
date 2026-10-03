@@ -40,3 +40,7 @@ mod av1_commands;
 #[cfg(unix)]
 #[path = "integration/cli_blackbox.rs"]
 mod cli_blackbox;
+
+#[cfg(unix)]
+#[path = "integration/cli_job_args.rs"]
+mod cli_job_args;

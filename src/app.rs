@@ -1,5 +1,6 @@
-use crate::cli::{Cli, Commands};
+use crate::cli::{Cli, Commands, JobArgs};
 use ffdash::{config, engine, ui};
+use std::path::{Path, PathBuf};
 use std::process;
 
 mod exit_code {
@@ -8,21 +9,119 @@ mod exit_code {
     pub const NOTHING_TO_DO: i32 = 3;
 }
 
-fn default_profile_name() -> String {
-    config::Config::load()
-        .map(|c| c.defaults.profile)
-        .unwrap_or_else(|_| "1080p Shrinker".to_string())
+/// Profile precedence for job commands: `--profile` > `FFDASH_PROFILE` > config.
+/// An empty value counts as unset.
+fn select_profile_name(flag: Option<&str>, env: Option<&str>, config: &str) -> String {
+    [flag, env]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.is_empty())
+        .unwrap_or(config)
+        .to_string()
 }
 
-/// Resolve the configured profile strictly, or report and exit 2.
-fn require_profile(name: &str) -> engine::core::Profile {
-    match engine::core::Profile::resolve(name) {
-        Ok(profile) => profile,
+/// Everything a job command needs besides the root: the resolved profile and
+/// the output policy, with flags already merged over config and profile.
+struct JobPlan {
+    profile_name: String,
+    profile: engine::core::Profile,
+    overwrite: bool,
+    output_dir: Option<String>,
+    pattern: Option<String>,
+    container: Option<String>,
+    skip_vp9_av1: bool,
+}
+
+/// Merge `args` over `cfg`; `Err` is a usage error (exit 2).
+fn resolve_plan(args: &JobArgs, cfg: &config::Config) -> Result<JobPlan, String> {
+    let (profile_name, mut profile) = match &args.profile_file {
+        Some(path) => {
+            let json = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read --profile-file {}: {}", path.display(), e))?;
+            let mut profile: engine::core::Profile = serde_json::from_str(&json)
+                .map_err(|e| format!("invalid --profile-file {}: {}", path.display(), e))?;
+            profile.sync_legacy_fields();
+            (profile.name.clone(), profile)
+        }
+        None => {
+            let env = std::env::var("FFDASH_PROFILE").ok();
+            let name = select_profile_name(
+                args.profile.as_deref(),
+                env.as_deref(),
+                &cfg.defaults.profile,
+            );
+            let profile = engine::core::Profile::resolve(&name).map_err(|e| e.to_string())?;
+            (name, profile)
+        }
+    };
+    if args.hw {
+        profile.use_hardware_encoding = true;
+    } else if args.no_hw {
+        profile.use_hardware_encoding = false;
+    }
+
+    let output_dir = match &args.output_dir {
+        Some(dir) => Some(
+            dir.to_str()
+                .ok_or_else(|| format!("--output-dir is not valid UTF-8: {}", dir.display()))?
+                .to_string(),
+        ),
+        None => None,
+    };
+    let skip_vp9_av1 = if args.skip_vp9_av1 {
+        true
+    } else if args.no_skip_vp9_av1 {
+        false
+    } else {
+        cfg.defaults.skip_vp9_av1
+    };
+
+    Ok(JobPlan {
+        profile_name,
+        profile,
+        overwrite: args.overwrite,
+        output_dir,
+        pattern: Some(
+            args.filename_pattern
+                .clone()
+                .unwrap_or_else(|| cfg.defaults.filename_pattern.clone()),
+        ),
+        container: args.container.clone(),
+        skip_vp9_av1,
+    })
+}
+
+/// Resolve the plan for a job command, or report and exit 2.
+fn require_plan(args: &JobArgs) -> JobPlan {
+    let cfg = config::Config::load().unwrap_or_default();
+    match resolve_plan(args, &cfg) {
+        Ok(plan) => plan,
         Err(e) => {
             eprintln!("Error: {}", e);
             process::exit(exit_code::PROFILE_ERROR);
         }
     }
+}
+
+fn job_root(args: &JobArgs) -> PathBuf {
+    args.directory
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// Scan `root` and build the job queue under `plan`.
+fn plan_jobs(root: &Path, plan: &JobPlan) -> anyhow::Result<Vec<engine::VideoJob>> {
+    let files = engine::scan(root)?;
+    Ok(engine::build_job_queue(
+        files,
+        &plan.profile_name,
+        &plan.profile,
+        plan.overwrite,
+        plan.output_dir.as_deref(),
+        plan.pattern.as_deref(),
+        plan.container.as_deref(),
+        plan.skip_vp9_av1,
+    ))
 }
 
 pub fn run(cli: Cli) {
@@ -32,18 +131,9 @@ pub fn run(cli: Cli) {
             Commands::CheckFfmpeg => handle_check_ffmpeg(),
             Commands::CheckVaapi { test_encode } => handle_check_vaapi(test_encode),
             Commands::Probe { file } => handle_probe(file),
-            Commands::Scan {
-                directory,
-                overwrite,
-            } => handle_scan(directory, overwrite),
-            Commands::DryRun {
-                directory,
-                overwrite,
-            } => handle_dry_run(directory, overwrite),
-            Commands::EncodeOne {
-                directory,
-                overwrite,
-            } => handle_encode_one(directory, overwrite),
+            Commands::Scan { job } => handle_scan(&job),
+            Commands::DryRun { job } => handle_dry_run(&job),
+            Commands::EncodeOne { job } => handle_encode_one(&job),
             Commands::InitConfig => handle_init_config(),
             #[cfg(feature = "dev-tools")]
             Commands::SmokeTest {
@@ -278,34 +368,13 @@ fn handle_probe(file: std::path::PathBuf) {
     }
 }
 
-fn handle_scan(directory: Option<std::path::PathBuf>, overwrite: bool) {
-    let dir = directory.unwrap_or_else(|| {
-        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-    });
+fn handle_scan(args: &JobArgs) {
+    let plan = require_plan(args);
+    let dir = job_root(args);
     println!("Scanning directory: {}", dir.display());
 
-    // Load config for skip_vp9_av1 setting
-    let cfg = config::Config::load().unwrap_or_default();
-    let profile_name = default_profile_name();
-    let profile = require_profile(&profile_name);
-
-    match engine::scan(&dir) {
-        Ok(files) => {
-            let custom_output_dir: Option<&str> = None;
-            let custom_pattern: Option<&str> = None;
-            let custom_container: Option<&str> = None;
-
-            let jobs = engine::build_job_queue(
-                files,
-                &profile_name,
-                &profile,
-                overwrite,
-                custom_output_dir,
-                custom_pattern,
-                custom_container,
-                cfg.defaults.skip_vp9_av1,
-            );
-
+    match plan_jobs(&dir, &plan) {
+        Ok(jobs) => {
             for job in &jobs {
                 println!(
                     "- {} -> {}",
@@ -464,35 +533,15 @@ fn load_profile_for_validation(name: &str) -> anyhow::Result<engine::core::Profi
     Ok(engine::core::Profile::resolve(name)?)
 }
 
-fn handle_dry_run(directory: Option<std::path::PathBuf>, overwrite: bool) {
-    let dir = directory.unwrap_or_else(|| {
-        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-    });
+fn handle_dry_run(args: &JobArgs) {
+    let plan = require_plan(args);
+    let dir = job_root(args);
     println!("Dry run: building ffmpeg commands for {}", dir.display());
 
-    // Load config for skip_vp9_av1 setting
-    let cfg = config::Config::load().unwrap_or_default();
-    let profile_name = default_profile_name();
-    let profile = require_profile(&profile_name);
-
-    match engine::scan(&dir) {
-        Ok(files) => {
-            let custom_output_dir: Option<&str> = None;
-            let custom_pattern: Option<&str> = None;
-            let custom_container: Option<&str> = None;
-
-            let jobs = engine::build_job_queue(
-                files,
-                &profile_name,
-                &profile,
-                overwrite,
-                custom_output_dir,
-                custom_pattern,
-                custom_container,
-                cfg.defaults.skip_vp9_av1,
-            );
+    match plan_jobs(&dir, &plan) {
+        Ok(jobs) => {
             for job in &jobs {
-                for cmd in engine::build_ffmpeg_cmds_with_profile(job, None, &profile) {
+                for cmd in engine::build_ffmpeg_cmds_with_profile(job, None, &plan.profile) {
                     println!("{:?}", cmd);
                 }
             }
@@ -504,42 +553,21 @@ fn handle_dry_run(directory: Option<std::path::PathBuf>, overwrite: bool) {
     }
 }
 
-fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
-    let dir = directory.unwrap_or_else(|| {
-        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-    });
-
+fn handle_encode_one(args: &JobArgs) {
     // Children are killed by the handler; we exit 128+sig once the encode unwinds.
     if let Err(e) = engine::signals::install(|_| {}) {
         eprintln!("Warning: could not install signal handler: {}", e);
     }
 
-    // Load config for skip_vp9_av1 setting
-    let cfg = config::Config::load().unwrap_or_default();
-    let profile_name = default_profile_name();
-    let profile = require_profile(&profile_name);
+    let plan = require_plan(args);
+    let dir = job_root(args);
 
-    match engine::scan(&dir) {
-        Ok(files) => {
-            if files.is_empty() {
+    match plan_jobs(&dir, &plan) {
+        Ok(mut jobs) => {
+            if jobs.is_empty() {
                 eprintln!("No video files found in {}", dir.display());
                 process::exit(exit_code::NOTHING_TO_DO);
             }
-
-            let custom_output_dir: Option<&str> = None;
-            let custom_pattern: Option<&str> = None;
-            let custom_container: Option<&str> = None;
-
-            let mut jobs = engine::build_job_queue(
-                files,
-                &profile_name,
-                &profile,
-                overwrite,
-                custom_output_dir,
-                custom_pattern,
-                custom_container,
-                cfg.defaults.skip_vp9_av1,
-            );
 
             let Some(idx) = first_pending(&jobs) else {
                 eprintln!(
@@ -554,7 +582,7 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
                 job,
                 false,
                 None,
-                Some(&profile),
+                Some(&plan.profile),
                 Some(engine::signals::registry().clone()),
                 |_, _| {},
             );
@@ -624,6 +652,25 @@ mod tests {
         );
         job.status = status;
         job
+    }
+
+    #[test]
+    fn select_profile_name_precedence() {
+        let cases = [
+            (Some("flag"), Some("env"), "flag"),
+            (None, Some("env"), "env"),
+            (None, None, "config"),
+            (Some("flag"), None, "flag"),
+            (None, Some(""), "config"),
+            (Some(""), Some("env"), "env"),
+        ];
+        for (flag, env, want) in cases {
+            assert_eq!(
+                select_profile_name(flag, env, "config"),
+                want,
+                "{flag:?} {env:?}"
+            );
+        }
     }
 
     #[test]

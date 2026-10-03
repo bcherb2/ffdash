@@ -88,12 +88,29 @@ impl CliEnv {
         cmd.current_dir(self.cwd())
             .env("HOME", self.root.path().join("home"))
             .env("XDG_CONFIG_HOME", self.root.path().join("home/.config"))
-            .env("APPDATA", self.root.path().join("appdata"));
+            .env("APPDATA", self.root.path().join("appdata"))
+            .env_remove("FFDASH_PROFILE")
+            .env_remove("XDG_STATE_HOME");
         cmd
     }
 
     pub fn run(&self, args: &[&str]) -> Output {
         self.command().args(args).output().expect("run ffdash")
+    }
+
+    /// Run with extra environment variables set on top of the isolated env.
+    pub fn run_with_env(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
+        let mut cmd = self.command();
+        cmd.args(args);
+        for (k, v) in vars {
+            cmd.env(k, v);
+        }
+        cmd.output().expect("run ffdash")
+    }
+
+    /// Path to `name` inside the media dir, as a `String` for argv use.
+    pub fn media_arg(&self) -> String {
+        self.media().to_string_lossy().into_owned()
     }
 
     /// Run `<subcommand> <media dir>`.
