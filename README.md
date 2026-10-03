@@ -216,7 +216,7 @@ ffdash encode-one DIR    # Encode only the first pending file
 
 - `check-ffmpeg` exits 1 if `ffmpeg` or `ffprobe` is missing. `check-vaapi` exits 1 if any preflight check (platform, GPU, VAAPI VP9, FFmpeg `vp9_vaapi`) fails; HuC firmware is informational only.
 - `check-vaapi --test-encode` encodes a synthetic 1-second test source on the detected render node, so no sample file is needed. Set `FFDASH_SAMPLE_INPUT=/path/to/video` to hardware-decode and encode a real file instead. The result is printed but does not change the exit code.
-- `scan`, `dry-run` and `encode-one` use the profile from `defaults.profile` in your config. An unknown or unreadable profile is an error that lists every valid profile name (exit code 2); there is no silent fallback to another profile.
+- `scan`, `dry-run` and `encode-one` use the profile from `defaults.profile` in your config. An unknown profile is an error that lists every valid profile name (exit code 2); an unreadable saved profile (corrupt JSON, permissions, broken symlink) fails with the file's path. There is no silent fallback to another profile.
 - `dry-run` prints the same FFmpeg command(s) the encode would run for that profile: the real encoder, the profile's output container, and both passes for two-pass (software VP9) profiles.
 
 ### Exit Codes (`encode-one`)
@@ -233,7 +233,7 @@ ffdash encode-one DIR    # Encode only the first pending file
 
 ### Signals
 
-`encode-one` and the TUI shut down cleanly on SIGTERM, SIGHUP and SIGINT (Linux/macOS). Running FFmpeg processes are asked to stop (SIGTERM, then SIGKILL after ~2s if they don't), partial temp outputs are removed, nothing half-encoded is published, and ffdash exits with `128 + signal` (`143`, `129`, `130`). The TUI also saves `.enc_state` (interrupted jobs are marked failed, "cancelled") and restores the terminal before exiting. A second signal exits immediately.
+`encode-one` and the TUI shut down cleanly on SIGTERM, SIGHUP and SIGINT (Linux/macOS). Running FFmpeg processes are asked to stop (SIGTERM, then SIGKILL after ~2s if they don't), partial temp outputs are removed, nothing half-encoded is published, and ffdash exits with `128 + signal` (`143`, `129`, `130`). The TUI also saves `.enc_state` (interrupted jobs are marked failed, "cancelled") and restores the terminal before exiting; in the TUI, temp cleanup completes when the workers finish within the shutdown drain window (~5s), otherwise the leftover `.ffdash_tmp_*` file is simply ignored by the next `scan`. A second signal exits immediately.
 
 ## Docker
 

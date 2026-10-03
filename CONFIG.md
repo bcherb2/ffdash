@@ -50,7 +50,7 @@ max_workers = 1
 2. A built-in profile: `1080p Shrinker`, `Daily Driver`, `Efficient 4K`, `1080p Film`, `4K Film`.
 3. An internal short name: `av1-svt`, `av1-qsv`, `av1-nvenc`, `av1-vaapi`, `vp9-good`, `vp9-best`.
 
-`ffdash scan`, `dry-run` and `encode-one` exit with code 2 and list every valid name if the profile is unknown, or if its saved profile file exists but cannot be read (corrupt JSON, permissions, broken symlink). They never fall back to a different profile.
+`ffdash scan`, `dry-run` and `encode-one` exit with code 2 if the profile is unknown (listing every valid name), or if its saved profile file exists but cannot be read (corrupt JSON, permissions, broken symlink — the error names the file). They never fall back to a different profile.
 
 ## Additional FFmpeg Arguments
 
