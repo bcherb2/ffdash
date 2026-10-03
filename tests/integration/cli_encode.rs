@@ -376,3 +376,40 @@ fn sigterm_during_encode_json_ends_with_run_finished_143() {
     assert!(files_with_prefix(&media, ".ffdash_tmp_").is_empty());
     assert!(!media.join("clip.webm").exists());
 }
+
+#[test]
+fn help_documents_the_exit_codes() {
+    let env = CliEnv::new();
+
+    let out = env.run(&["--help"]);
+
+    assert!(out.status.success());
+    let help = stdout(&out);
+    assert!(help.contains("Exit codes:"), "{help}");
+    assert!(help.contains("75 "), "{help}");
+    assert!(help.contains("128+N"), "{help}");
+}
+
+#[test]
+fn encode_accepts_a_single_file() {
+    let env = CliEnv::new().with_profile("vp9-good");
+    let file = env.touch_media("sub/a.mp4", b"");
+    env.touch_media("b.mp4", b"");
+    let logs = env.cwd().join("L").to_string_lossy().into_owned();
+
+    let out = env.run_with_env(
+        &[
+            "encode",
+            &file.to_string_lossy(),
+            "--json",
+            "--log-dir",
+            &logs,
+        ],
+        &[("PATH", "")],
+    );
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let lines = json_lines(&out);
+    assert_eq!(lines[0]["total"], 1);
+    assert!(env.media().join("sub/.ffdash.lock").exists());
+}

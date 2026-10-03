@@ -4,6 +4,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "ffdash")]
 #[command(about = "A dope FFmpeg dashboard", long_about = None)]
+#[command(after_help = crate::exit_code::help_text())]
 pub struct Cli {
     /// Root directory to scan for video files (defaults to current directory)
     #[arg(value_name = "DIRECTORY")]

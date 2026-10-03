@@ -50,7 +50,7 @@ max_workers = 1
 2. A built-in profile: `1080p Shrinker`, `Daily Driver`, `Efficient 4K`, `1080p Film`, `4K Film`.
 3. An internal short name: `av1-svt`, `av1-qsv`, `av1-nvenc`, `av1-vaapi`, `vp9-good`, `vp9-best`.
 
-`ffdash scan`, `dry-run` and `encode-one` exit with code 2 if the profile is unknown (listing every valid name), or if its saved profile file exists but cannot be read (corrupt JSON, permissions, broken symlink — the error names the file). They never fall back to a different profile.
+`ffdash scan`, `dry-run`, `encode` and `encode-one` use `--profile NAME` if given, else the `FFDASH_PROFILE` environment variable (an empty value is ignored), else `defaults.profile`. They exit with code 2 if the profile is unknown (listing every valid name), or if its saved profile file exists but cannot be read (corrupt JSON, permissions, broken symlink — the error names the file). They never fall back to a different profile. `ffdash profiles list` shows every name, including saved files that shadow a built-in.
 
 ## Additional FFmpeg Arguments
 
@@ -129,6 +129,17 @@ ffdash --no-autostart       # Wait for manual start
 ffdash --scan               # Scan on launch
 ffdash --no-scan            # Start with empty dashboard
 ```
+
+For the non-TUI commands:
+
+```bash
+FFDASH_PROFILE=vp9-good ffdash encode DIR   # profile for this run (--profile wins over it)
+ffdash encode DIR --log-dir /var/log/ffdash  # where subcommands write logs
+```
+
+## Logs
+
+Subcommands (`scan`, `encode`, `doctor`, ...) log to `--log-dir DIR`, by default `$XDG_STATE_HOME/ffdash/logs` (Linux: `~/.local/state/ffdash/logs`; macOS/Windows: the platform's local data directory + `ffdash/logs`). The main log is `ffdash.log`; `encode` also writes one `jobs/<job_id>.log` per job with its FFmpeg command and full FFmpeg stderr. If the directory can't be used, `encode`/`encode-one` exit 1 and other commands fall back to `./ffdash.log` with a warning. The TUI always logs to `./ffdash.log` in the current directory. Logs are never rotated.
 
 ## Example Workflows
 
