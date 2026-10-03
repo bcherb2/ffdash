@@ -4,7 +4,7 @@ mod ffmpeg_cmd;
 mod ffmpeg_info;
 pub(crate) mod fs_safe;
 mod hw_config;
-mod log;
+pub mod log;
 mod profile;
 mod scan;
 mod state;

@@ -10,6 +10,19 @@ mod exit_code {
     pub const NOTHING_TO_DO: i32 = 3;
 }
 
+/// Point the debug log at `--log-dir`, else the default state dir. Without
+/// either the log stays in the cwd (`Ok`); `Err` names the unusable dir.
+fn init_logging(flag: Option<&Path>) -> Result<(), String> {
+    let Some(dir) = flag
+        .map(Path::to_path_buf)
+        .or_else(engine::core::log::default_log_dir)
+    else {
+        return Ok(());
+    };
+    engine::core::log::init(&dir)
+        .map_err(|e| format!("cannot use log dir {}: {}", dir.display(), e))
+}
+
 /// Profile precedence for job commands: `--profile` > `FFDASH_PROFILE` > config.
 /// An empty value counts as unset.
 fn select_profile_name(flag: Option<&str>, env: Option<&str>, config: &str) -> String {
@@ -128,6 +141,13 @@ fn plan_jobs(root: &Path, plan: &JobPlan) -> anyhow::Result<Vec<engine::VideoJob
 pub fn run(cli: Cli) {
     // Handle subcommands first
     if let Some(command) = cli.command {
+        if let Err(e) = init_logging(cli.log_dir.as_deref()) {
+            if matches!(command, Commands::EncodeOne { .. }) {
+                eprintln!("Error: {}", e);
+                process::exit(exit_code::FAILURE);
+            }
+            eprintln!("Warning: {}; logging to ./ffdash.log", e);
+        }
         match command {
             Commands::CheckFfmpeg => handle_check_ffmpeg(),
             Commands::CheckVaapi { test_encode } => handle_check_vaapi(test_encode),

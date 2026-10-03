@@ -31,6 +31,10 @@ pub struct Cli {
     /// Don't scan for files on TUI launch (overrides config)
     #[arg(long, conflicts_with = "scan")]
     pub no_scan: bool,
+    /// Debug/job log directory for subcommands (default: $XDG_STATE_HOME/ffdash/logs).
+    /// The TUI always logs to ./ffdash.log.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub log_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]

@@ -48,3 +48,7 @@ mod cli_job_args;
 #[cfg(unix)]
 #[path = "integration/cli_json.rs"]
 mod cli_json;
+
+#[cfg(unix)]
+#[path = "integration/cli_logs.rs"]
+mod cli_logs;

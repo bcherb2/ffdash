@@ -5,6 +5,7 @@ use super::types::{JobStatus, ProgressParser, VideoJob};
 use crate::engine::worker::PidRegistry;
 use crate::engine::{hardware, probe};
 use anyhow::{Context, Result};
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -1859,6 +1860,18 @@ pub fn format_ffmpeg_cmd(
         .join("\n&& \\\n"))
 }
 
+/// ffmpeg stderr lines kept in memory per run (the full stream goes to the
+/// job log when one is active).
+const STDERR_TAIL_LINES: usize = 200;
+
+/// Append `line`, dropping the oldest so at most `max` remain.
+fn push_tail(tail: &mut VecDeque<String>, line: String, max: usize) {
+    if tail.len() == max {
+        tail.pop_front();
+    }
+    tail.push_back(line);
+}
+
 fn run_ffmpeg_once(
     job: &mut VideoJob,
     mut cmd: Command,
@@ -1886,9 +1899,14 @@ fn run_ffmpeg_once(
 
     let stderr = child.stderr.take().context("Failed to capture stderr")?;
     let stderr_thread = std::thread::spawn(move || {
-        let mut stderr_output = String::new();
+        let mut tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
         let reader = BufReader::new(stderr);
         for line in reader.lines().map_while(Result::ok) {
+            super::log::job_raw(&line);
+            push_tail(&mut tail, line, STDERR_TAIL_LINES);
+        }
+        let mut stderr_output = String::new();
+        for line in tail {
             stderr_output.push_str(&line);
             stderr_output.push('\n');
         }
@@ -2455,6 +2473,34 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_tail_keeps_the_newest_lines() {
+        let mut tail = VecDeque::new();
+        for i in 0..250 {
+            push_tail(&mut tail, format!("line {i}"), STDERR_TAIL_LINES);
+        }
+        assert_eq!(tail.len(), STDERR_TAIL_LINES);
+        assert_eq!(tail.front().unwrap(), "line 50");
+        assert_eq!(tail.back().unwrap(), "line 249");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_detected_on_a_tail_ending_in_received_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut tail = VecDeque::new();
+        for i in 0..500 {
+            push_tail(&mut tail, format!("frame={i}"), STDERR_TAIL_LINES);
+        }
+        push_tail(
+            &mut tail,
+            "Exiting normally, received signal 15.".to_string(),
+            STDERR_TAIL_LINES,
+        );
+        let joined: String = tail.iter().map(|l| format!("{l}\n")).collect();
+        assert!(was_user_cancelled(&ExitStatus::from_raw(255 << 8), &joined));
+    }
 
     const UNKNOWN_PROFILE: &str = "ffdash-test-no-such-profile";
 

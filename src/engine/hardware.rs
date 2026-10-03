@@ -759,19 +759,7 @@ pub fn detect_render_device() -> Option<String> {
 
 /// Log helper for VAAPI detection
 fn log_to_file(msg: &str) {
-    use std::fs::OpenOptions;
-    use std::io::Write;
-
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(cwd.join("ffdash.log"))
-        {
-            let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-            let _ = writeln!(file, "[{}] {}", timestamp, msg);
-        }
-    }
+    let _ = crate::engine::core::write_debug_log(msg);
 }
 
 /// Implementation of VA-API config detection (without caching)
@@ -879,24 +867,12 @@ pub fn detect_vaapi_config() -> Option<VaapiConfig> {
 
 /// Internal function: detect VAAPI driver in custom search paths (testable)
 fn detect_vaapi_driver_in_paths(search_paths: &[&str], log: bool) -> Option<String> {
-    use std::fs::OpenOptions;
-    use std::io::Write;
     use std::path::Path;
 
     // Log to ffdash.log
     let log_to_file = |msg: &str| {
-        if !log {
-            return;
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            if let Ok(mut file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(cwd.join("ffdash.log"))
-            {
-                let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-                let _ = writeln!(file, "[{}] {}", timestamp, msg);
-            }
+        if log {
+            log_to_file(msg);
         }
     };
 
@@ -925,23 +901,7 @@ fn detect_vaapi_driver_in_paths(search_paths: &[&str], log: bool) -> Option<Stri
 /// Auto-detect VAAPI driver path by searching common locations
 /// Priority: 1) LIBVA_DRIVERS_PATH env var, 2) common system paths
 pub fn detect_vaapi_driver_path() -> Option<String> {
-    use std::fs::OpenOptions;
-    use std::io::Write;
     use std::path::Path;
-
-    // Log helper
-    let log_to_file = |msg: &str| {
-        if let Ok(cwd) = std::env::current_dir() {
-            if let Ok(mut file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(cwd.join("ffdash.log"))
-            {
-                let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-                let _ = writeln!(file, "[{}] {}", timestamp, msg);
-            }
-        }
-    };
 
     // First, check if LIBVA_DRIVERS_PATH is already set
     if let Ok(env_path) = std::env::var("LIBVA_DRIVERS_PATH") {
