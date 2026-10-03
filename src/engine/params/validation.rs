@@ -553,9 +553,9 @@ fn apply_profile_field(profile: &mut Profile, field_name: &str, value: &Value) {
             #[cfg(feature = "dev-tools")]
             {
                 use crate::engine::core::write_debug_log;
-                let _ = write_debug_log(&format!(
-                    "[PARAMS] Warning: apply_profile_field couldn't apply value (field not mapped or type mismatch)\n"
-                ));
+                let _ = write_debug_log(
+                    "[PARAMS] Warning: apply_profile_field couldn't apply value (field not mapped or type mismatch)\n",
+                );
             }
         }
     }

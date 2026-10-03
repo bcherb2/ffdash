@@ -1697,10 +1697,8 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         state.config.av1_hw_tile_cols -= 1;
                     }
                 }
-                KeyCode::Right => {
-                    if state.config.av1_hw_tile_cols < 4 {
-                        state.config.av1_hw_tile_cols += 1;
-                    }
+                KeyCode::Right if state.config.av1_hw_tile_cols < 4 => {
+                    state.config.av1_hw_tile_cols += 1;
                 }
                 _ => {}
             }
@@ -1716,10 +1714,8 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         state.config.av1_hw_tile_rows -= 1;
                     }
                 }
-                KeyCode::Right => {
-                    if state.config.av1_hw_tile_rows < 4 {
-                        state.config.av1_hw_tile_rows += 1;
-                    }
+                KeyCode::Right if state.config.av1_hw_tile_rows < 4 => {
+                    state.config.av1_hw_tile_rows += 1;
                 }
                 _ => {}
             }
@@ -2269,11 +2265,9 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         changed = true;
                     }
                 }
-                KeyCode::End => {
-                    if value != 4 {
-                        value = 4;
-                        changed = true;
-                    }
+                KeyCode::End if value != 4 => {
+                    value = 4;
+                    changed = true;
                 }
                 _ => {}
             }
@@ -2311,11 +2305,9 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         changed = true;
                     }
                 }
-                KeyCode::End => {
-                    if value != 63 {
-                        value = 63;
-                        changed = true;
-                    }
+                KeyCode::End if value != 63 => {
+                    value = 63;
+                    changed = true;
                 }
                 _ => {}
             }
@@ -2353,11 +2345,9 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         changed = true;
                     }
                 }
-                KeyCode::End => {
-                    if value != 15 {
-                        value = 15;
-                        changed = true;
-                    }
+                KeyCode::End if value != 15 => {
+                    value = 15;
+                    changed = true;
                 }
                 _ => {}
             }
@@ -2391,11 +2381,9 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         changed = true;
                     }
                 }
-                KeyCode::End => {
-                    if value != 100 {
-                        value = 100;
-                        changed = true;
-                    }
+                KeyCode::End if value != 100 => {
+                    value = 100;
+                    changed = true;
                 }
                 _ => {}
             }
@@ -2429,11 +2417,9 @@ fn handle_focused_widget_key(key: KeyEvent, state: &mut AppState) {
                         changed = true;
                     }
                 }
-                KeyCode::End => {
-                    if value != 100 {
-                        value = 100;
-                        changed = true;
-                    }
+                KeyCode::End if value != 100 => {
+                    value = 100;
+                    changed = true;
                 }
                 _ => {}
             }
