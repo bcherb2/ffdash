@@ -1953,12 +1953,15 @@ fn run_ffmpeg_once(
     Ok((status, parser, stderr_output))
 }
 
+/// Filename prefix of in-progress encode outputs; `scan` must never pick these up.
+pub(crate) const TEMP_OUTPUT_PREFIX: &str = ".ffdash_tmp_";
+
 /// Compute temp output path: same dir, same extension, `.ffdash_tmp_` prefix.
 /// e.g., `/path/to/video.webm` → `/path/to/.ffdash_tmp_video.webm`
 fn compute_temp_output_path(output: &Path) -> PathBuf {
     let dir = output.parent().unwrap_or(Path::new("."));
     let name = output.file_name().unwrap_or_default().to_string_lossy();
-    dir.join(format!(".ffdash_tmp_{}", name))
+    dir.join(format!("{}{}", TEMP_OUTPUT_PREFIX, name))
 }
 
 /// Encode a single job with progress tracking

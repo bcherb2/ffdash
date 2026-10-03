@@ -1,3 +1,4 @@
+use super::ffmpeg_cmd::TEMP_OUTPUT_PREFIX;
 use super::ffmpeg_info::{paths_are_same_file, probe_input_info};
 use super::log::write_debug_log;
 use super::profile::{Profile, derive_output_path};
@@ -34,6 +35,15 @@ where
 
         // Skip temporary VMAF calibration directories
         if path.components().any(|c| c.as_os_str() == ".ffdash_tmp") {
+            continue;
+        }
+
+        // Skip in-progress (or crash-leftover) encode outputs
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(TEMP_OUTPUT_PREFIX))
+        {
             continue;
         }
 
@@ -164,4 +174,33 @@ pub fn build_job_queue(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_skips_exactly_the_temp_output_prefix() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for name in [
+            "movie.mp4",
+            ".ffdash_tmp_movie.webm",
+            ".ffdash_tmpfoo.mp4",
+            ".hidden.mp4",
+        ] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/.ffdash_tmp_nested.mkv"), b"x").unwrap();
+
+        let mut found: Vec<String> = scan(dir.path())
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+
+        assert_eq!(found, [".ffdash_tmpfoo.mp4", ".hidden.mp4", "movie.mp4"]);
+    }
 }
