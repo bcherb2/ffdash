@@ -78,6 +78,7 @@ enum UiEvent {
     ScanFinished,                          // Scan completed
     ScanFailed(String),                    // Scan failed
     RescanStarting,                        // Clear old jobs before new scan results arrive
+    Signal(i32),                           // SIGTERM/SIGHUP/SIGINT received: shut down
 }
 
 /// Spawn a dedicated thread for event polling.
@@ -187,6 +188,14 @@ pub fn run_ui_with_options(
         spawn_scan_thread(scan_config, event_tx.clone());
     }
 
+    // Route shutdown signals into the event loop (cleanup runs in run_app)
+    let signal_tx = event_tx.clone();
+    if let Err(_e) = crate::engine::signals::install(move |sig| {
+        let _ = signal_tx.send(UiEvent::Signal(sig));
+    }) {
+        // No handler: signals keep their default (terminating) behavior
+    }
+
     // Main loop
     let result = run_app(&mut terminal, &mut app_state, event_rx, &event_tx);
 
@@ -249,6 +258,7 @@ fn run_app<B: ratatui::backend::Backend>(
         let mut scan_finished = false;
         let mut scan_error: Option<String> = None;
         let mut rescan_starting = false;
+        let mut shutdown_signal: Option<i32> = None;
 
         // Always block for at least one event, then drain the queue
         match event_rx.recv() {
@@ -259,6 +269,7 @@ fn run_app<B: ratatui::backend::Backend>(
                 UiEvent::ScanFinished => scan_finished = true,
                 UiEvent::ScanFailed(err) => scan_error = Some(err),
                 UiEvent::RescanStarting => rescan_starting = true,
+                UiEvent::Signal(sig) => shutdown_signal = Some(sig),
             },
             Err(_) => {
                 // Channel closed, exit
@@ -274,7 +285,13 @@ fn run_app<B: ratatui::backend::Backend>(
                 UiEvent::ScanFinished => scan_finished = true,
                 UiEvent::ScanFailed(err) => scan_error = Some(err),
                 UiEvent::RescanStarting => rescan_starting = true,
+                UiEvent::Signal(sig) => shutdown_signal = Some(sig),
             }
+        }
+
+        if let Some(sig) = shutdown_signal {
+            workers::shutdown_on_signal(state, sig);
+            return Ok(());
         }
 
         // Handle rescan: clear old jobs before streaming new ones

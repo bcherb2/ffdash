@@ -281,7 +281,8 @@ pub fn run_vmaf_evaluation(
             cmd_str
         ));
 
-        let output = cmd.output().context("Failed to execute VMAF evaluation")?;
+        let output = crate::engine::signals::output_tracked(&mut cmd)
+            .context("Failed to execute VMAF evaluation")?;
 
         if output.status.success() {
             // Parse result
@@ -750,7 +751,8 @@ pub fn encode_window(
     );
     let _ = write_debug_log(&format!("[Auto-VAMF] Window encode command: {}", cmd_str));
 
-    let output = cmd.output().context("Failed to execute window encode")?;
+    let output = crate::engine::signals::output_tracked(&mut cmd)
+        .context("Failed to execute window encode")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

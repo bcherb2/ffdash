@@ -179,6 +179,7 @@ pub struct AppState {
     pub pending_autostart: bool,     // True if we should autostart after scan completes
     pub skip_overrides: HashSet<std::path::PathBuf>, // Session-only manual skip decisions
     pub config_settings_snapshot: Option<JobAffectingSnapshot>, // Captured on entering Config
+    pub shutdown_requested: bool,    // Set by a shutdown signal; no new jobs are dispatched
 }
 
 impl Default for AppState {
@@ -204,6 +205,7 @@ impl Default for AppState {
             pending_autostart: false,
             skip_overrides: HashSet::new(),
             config_settings_snapshot: None,
+            shutdown_requested: false,
         }
     }
 }

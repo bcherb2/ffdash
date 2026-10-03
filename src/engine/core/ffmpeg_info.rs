@@ -98,15 +98,16 @@ pub fn ffprobe_version() -> Result<String> {
 
 /// Probe a video file to get its duration in seconds
 pub fn probe_duration(path: &Path) -> Result<f64> {
-    let output = Command::new("ffprobe")
-        .arg("-v")
-        .arg("quiet")
-        .arg("-print_format")
-        .arg("json")
-        .arg("-show_format")
-        .arg(path)
-        .output()
-        .context("Failed to execute ffprobe")?;
+    let output = crate::engine::signals::output_tracked(
+        Command::new("ffprobe")
+            .arg("-v")
+            .arg("quiet")
+            .arg("-print_format")
+            .arg("json")
+            .arg("-show_format")
+            .arg(path),
+    )
+    .context("Failed to execute ffprobe")?;
 
     if !output.status.success() {
         anyhow::bail!(
@@ -134,16 +135,17 @@ pub fn probe_duration(path: &Path) -> Result<f64> {
 
 /// Probe a video file to get duration and video codec in one call
 pub fn probe_input_info(path: &Path) -> Result<InputInfo> {
-    let output = Command::new("ffprobe")
-        .arg("-v")
-        .arg("quiet")
-        .arg("-print_format")
-        .arg("json")
-        .arg("-show_format")
-        .arg("-show_streams")
-        .arg(path)
-        .output()
-        .context("Failed to execute ffprobe")?;
+    let output = crate::engine::signals::output_tracked(
+        Command::new("ffprobe")
+            .arg("-v")
+            .arg("quiet")
+            .arg("-print_format")
+            .arg("json")
+            .arg("-show_format")
+            .arg("-show_streams")
+            .arg(path),
+    )
+    .context("Failed to execute ffprobe")?;
 
     if !output.status.success() {
         anyhow::bail!(

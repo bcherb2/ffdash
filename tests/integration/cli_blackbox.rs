@@ -139,3 +139,86 @@ fn encode_one_real_clip_exits_0() {
     assert!(env.media().join("clip.webm").is_file());
     assert!(files_with_prefix(&env.media(), ".ffdash_tmp_").is_empty());
 }
+
+/// Start `encode-one` on a 60s clip, wait until ffmpeg is writing the temp
+/// output, deliver `sig` to ffdash only, and check the shutdown contract.
+#[cfg(target_os = "linux")]
+fn encode_one_interrupted_by(sig: i32) {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    if !is_ffmpeg_available() {
+        eprintln!("Skipping test: FFmpeg not available");
+        return;
+    }
+    let env = CliEnv::new().with_profile("vp9-good");
+    generate_test_video(&env.media().join("clip.mp4"), 60.0, 320, 240).unwrap();
+    let media = env.media();
+
+    let mut child = env
+        .command()
+        .arg("encode-one")
+        .arg(&media)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while files_with_prefix(&media, ".ffdash_tmp_").is_empty() {
+        assert!(Instant::now() < deadline, "encode never started");
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "encode-one exited early"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let sent = Instant::now();
+    unsafe {
+        libc::kill(child.id() as i32, sig);
+    }
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            sent.elapsed() < Duration::from_secs(10),
+            "no exit within 10s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    assert_eq!(status.code(), Some(128 + sig));
+    assert!(
+        files_with_prefix(&media, ".ffdash_tmp_").is_empty(),
+        "temp left"
+    );
+    assert!(
+        !media.join("clip.webm").exists(),
+        "cancelled encode was published"
+    );
+    let ps = std::process::Command::new("ps")
+        .args(["-eo", "pid=,args="])
+        .output()
+        .unwrap();
+    let media_str = media.to_string_lossy().into_owned();
+    let orphans: Vec<String> = String::from_utf8_lossy(&ps.stdout)
+        .lines()
+        .filter(|l| l.contains(&media_str))
+        .map(str::to_string)
+        .collect();
+    assert!(orphans.is_empty(), "orphaned children: {orphans:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn encode_one_sigterm_exits_143_and_cleans_up() {
+    encode_one_interrupted_by(libc::SIGTERM);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn encode_one_sighup_exits_129_and_cleans_up() {
+    encode_one_interrupted_by(libc::SIGHUP);
+}

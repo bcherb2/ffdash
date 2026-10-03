@@ -174,6 +174,10 @@ pub(super) fn handle_worker_message(
 pub(super) fn spawn_next_job(state: &mut AppState) {
     use crate::engine::JobStatus;
 
+    if state.shutdown_requested {
+        return;
+    }
+
     // Check if we can spawn more workers
     if let Some(pool) = &state.worker_pool {
         if !pool.can_spawn() {
@@ -287,6 +291,30 @@ pub(super) fn spawn_next_job(state: &mut AppState) {
                 }
             }
         }
+    }
+}
+
+/// Shutdown signal: stop dispatching, kill running encodes, let the workers
+/// report through the normal reducer (up to 5s), then persist the queue.
+pub(super) fn shutdown_on_signal(state: &mut AppState, sig: i32) {
+    use std::time::{Duration, Instant};
+
+    let _ = crate::engine::write_debug_log(&format!("[shutdown] signal {sig}, stopping workers\n"));
+    state.shutdown_requested = true;
+    if let Some(pool) = state.worker_pool.clone() {
+        pool.kill_all_running();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pool.active_count() > 0 && Instant::now() < deadline {
+            if let Ok(msg) = pool.receiver().recv_timeout(Duration::from_millis(100)) {
+                handle_worker_message(msg, state);
+            }
+        }
+        while let Ok(msg) = pool.receiver().try_recv() {
+            handle_worker_message(msg, state);
+        }
+    }
+    if let (Some(enc_state), Some(root)) = (&state.enc_state, &state.root_path) {
+        let _ = enc_state.save(root);
     }
 }
 
@@ -522,6 +550,19 @@ mod tests {
             .collect();
         ids.sort();
         ids
+    }
+
+    #[test]
+    fn spawn_next_job_dispatches_nothing_after_shutdown_request() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut state = state_with_missing_input_jobs(dir.path(), 2, 2);
+        state.shutdown_requested = true;
+
+        spawn_next_job(&mut state);
+
+        let enc_jobs = &state.enc_state.as_ref().unwrap().jobs;
+        assert_eq!(ids_with_status(enc_jobs, JobStatus::Pending).len(), 2);
+        assert_eq!(state.worker_pool.as_ref().unwrap().active_count(), 0);
     }
 
     #[test]

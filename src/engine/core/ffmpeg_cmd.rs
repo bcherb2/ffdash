@@ -728,6 +728,11 @@ where
     let mut failed_pass: Option<usize> = None;
 
     for (idx, cmd) in cmds.into_iter().enumerate() {
+        if crate::engine::signals::cancelled() {
+            failed_pass = Some(idx + 1);
+            break;
+        }
+
         // Pass 1 shows 0..50; pass 2 shows 50..100 (only if duration is known)
         let (offset, scale) = if total_cmds == 2 && job.duration_s.is_some() {
             if idx == 0 { (0.0, 0.5) } else { (50.0, 0.5) }
@@ -747,7 +752,13 @@ where
         }
     }
 
-    let status = last_status.context("FFmpeg did not produce an exit status")?;
+    // Cancelled before the first pass ran: no ffmpeg status exists. The fresh
+    // parser is not `is_complete`, so the caller takes its failure path.
+    let status = match last_status {
+        Some(status) => status,
+        None if failed_pass.is_some() => std::process::ExitStatus::default(),
+        None => anyhow::bail!("FFmpeg did not produce an exit status"),
+    };
     Ok((status, last_parser, last_stderr_output, failed_pass))
 }
 
@@ -1868,6 +1879,10 @@ fn run_ffmpeg_once(
     if let Some(registry) = pid_registry {
         registry.lock().unwrap().insert(pid);
     }
+    crate::engine::signals::registry()
+        .lock()
+        .unwrap()
+        .insert(pid);
 
     let stderr = child.stderr.take().context("Failed to capture stderr")?;
     let stderr_thread = std::thread::spawn(move || {
@@ -1926,6 +1941,10 @@ fn run_ffmpeg_once(
     if let Some(registry) = pid_registry {
         registry.lock().unwrap().remove(&pid);
     }
+    crate::engine::signals::registry()
+        .lock()
+        .unwrap()
+        .remove(&pid);
 
     let stderr_output = stderr_thread
         .join()
@@ -2176,6 +2195,7 @@ where
         && is_qsv
         && !encoding_started
         && !was_user_cancelled(&status, &last_stderr_output)
+        && !crate::engine::signals::cancelled()
     {
         qsv_stderr = Some(last_stderr_output.clone());
 
@@ -2275,7 +2295,7 @@ where
     job.bitrate_kbps = last_parser.bitrate_kbps;
     job.size_bytes = last_parser.total_size;
 
-    if status.success() && last_parser.is_complete {
+    if status.success() && last_parser.is_complete && !crate::engine::signals::cancelled() {
         // Verify temp output file exists, then rename to final path
         if temp_output.exists() {
             // Atomic rename: temp → final (same filesystem guarantees atomicity)
@@ -2341,6 +2361,10 @@ where
                 pass_prefix, status, relevant_error
             )
         });
+
+        if crate::engine::signals::cancelled() {
+            job.last_error = Some("cancelled".to_string());
+        }
 
         // Log full stderr to debug file
         write_debug_log(&format!(

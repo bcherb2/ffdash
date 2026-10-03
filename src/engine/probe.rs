@@ -32,20 +32,21 @@ impl Default for InputInfo {
 /// Probe input file using ffprobe to get video metadata
 pub fn probe_input_info(input_path: &Path) -> Result<InputInfo, String> {
     // Run ffprobe to get JSON output with video stream info
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-            "-select_streams",
-            "v:0", // First video stream only
-        ])
-        .arg(input_path)
-        .output()
-        .map_err(|e| format!("Failed to run ffprobe: {}", e))?;
+    let output = crate::engine::signals::output_tracked(
+        Command::new("ffprobe")
+            .args([
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                "-select_streams",
+                "v:0", // First video stream only
+            ])
+            .arg(input_path),
+    )
+    .map_err(|e| format!("Failed to run ffprobe: {}", e))?;
 
     if !output.status.success() {
         return Err(format!(

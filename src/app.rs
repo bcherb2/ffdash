@@ -89,7 +89,12 @@ pub fn run(cli: Cli) {
     };
 
     // Launch TUI (default behavior)
-    if let Err(e) = ui::run_ui_with_options(cli.directory, autostart, scan_on_launch, &config) {
+    let result = ui::run_ui_with_options(cli.directory, autostart, scan_on_launch, &config);
+    // A shutdown signal already ran its cleanup inside the UI loop.
+    if let Some(sig) = engine::signals::received() {
+        process::exit(engine::signals::exit_code(sig));
+    }
+    if let Err(e) = result {
         eprintln!("Error running UI: {}", e);
         process::exit(1);
     }
@@ -449,6 +454,11 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     });
 
+    // Children are killed by the handler; we exit 128+sig once the encode unwinds.
+    if let Err(e) = engine::signals::install(|_| {}) {
+        eprintln!("Warning: could not install signal handler: {}", e);
+    }
+
     // Load config for skip_vp9_av1 setting
     let cfg = config::Config::load().unwrap_or_default();
     let profile_name = default_profile_name();
@@ -485,7 +495,19 @@ fn handle_encode_one(directory: Option<std::path::PathBuf>, overwrite: bool) {
                 process::exit(exit_code::NOTHING_TO_DO);
             };
             let job = &mut jobs[idx];
-            match engine::encode_job(job) {
+            let result = engine::encode_job_with_callback_and_profile(
+                job,
+                false,
+                None,
+                Some(&profile),
+                Some(engine::signals::registry().clone()),
+                |_, _| {},
+            );
+            if let Some(sig) = engine::signals::received() {
+                eprintln!("Interrupted by signal {}", sig);
+                process::exit(engine::signals::exit_code(sig));
+            }
+            match result {
                 Ok(_) => println!("Encoded: {}", job.output_path.display()),
                 Err(e) => {
                     eprintln!("Encoding failed for {}: {:#}", job.input_path.display(), e);

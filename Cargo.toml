@@ -41,6 +41,9 @@ tui-piechart = "0.2"
 chrono = "0.4"
 libc = "0.2"
 
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+
 [build-dependencies]
 toml = "0.8"
 serde = { version = "1", features = ["derive"] }
